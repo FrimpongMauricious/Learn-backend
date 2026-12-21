@@ -41,6 +41,14 @@ public class Deck {
     @Column(name = "source_file_ref")
     private String sourceFileRef;
 
+    /**
+     * Raw JSON (as a string) returned by the Python parser's /parse endpoint for this deck's slides.
+     * Kept so questions can be regenerated later without re-uploading the file. Can be large, so it is
+     * never included in {@code DeckResponse}; fetch it via GET /api/decks/{id}/parsed-content.
+     */
+    @Column(name = "parsed_content", columnDefinition = "TEXT")
+    private String parsedContent;
+
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
 

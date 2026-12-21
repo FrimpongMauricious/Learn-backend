@@ -27,6 +27,9 @@ public class DeckCreateRequest {
 
     private String sourceFileRef;
 
+    /** Optional: the parser's /parse JSON response, stored as a string. */
+    private String parsedContent;
+
     @NotNull
     private UUID ownerId;
 }

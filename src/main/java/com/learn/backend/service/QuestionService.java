@@ -33,6 +33,24 @@ public class QuestionService {
                 .toList();
     }
 
+    /**
+     * Replaces all of the deck's questions in one transaction: the old ones are deleted, the new ones
+     * inserted. Quiz attempts on the deck are kept; their answersJson is history only.
+     */
+    @Transactional
+    public List<QuestionResponse> replaceAll(UUID deckId, UUID userId, BulkQuestionRequest request) {
+        Deck deck = deckService.getOwnedEntity(deckId, userId);
+        questionRepository.deleteByDeckId(deckId);
+
+        List<Question> questions = request.getQuestions().stream()
+                .map(q -> toEntity(q, deck))
+                .toList();
+
+        return questionRepository.saveAll(questions).stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
     @Transactional(readOnly = true)
     public List<QuestionResponse> getByDeck(UUID deckId) {
         deckService.getEntityById(deckId);

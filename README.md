@@ -87,6 +87,9 @@ setup is needed the first time you point this at a fresh database.
 
 ## API overview
 
+Interactive API docs (Swagger UI) are served at `http://localhost:8080/swagger-ui/index.html`, and the raw
+OpenAPI spec at `/v3/api-docs`.
+
 | Method | Path                                 | Description                                      |
 |--------|--------------------------------------|--------------------------------------------------|
 | POST   | `/api/users`                         | Register a new user                              |
@@ -95,7 +98,11 @@ setup is needed the first time you point this at a fresh database.
 | POST   | `/api/decks`                         | Create a new deck                                |
 | GET    | `/api/decks/{id}`                    | Fetch a deck                                     |
 | GET    | `/api/decks/user/{userId}`           | List all decks owned by a user                   |
+| GET    | `/api/decks/{id}/parsed-content?userId=` | Get the deck's stored parser output (owner only) |
+| PATCH  | `/api/decks/{id}?userId=`            | Rename a deck (owner only)                       |
+| DELETE | `/api/decks/{id}?userId=`            | Delete a deck and everything referencing it (owner only) |
 | POST   | `/api/decks/{deckId}/questions/bulk` | Save a batch of AI-generated questions to a deck |
+| PUT    | `/api/decks/{deckId}/questions?userId=` | Replace all of a deck's questions (owner only) |
 | GET    | `/api/decks/{deckId}/questions`      | List all questions for a deck                    |
 | POST   | `/api/quiz-attempts`                 | Submit a completed solo quiz attempt             |
 | GET    | `/api/quiz-attempts/user/{userId}`   | List a user's quiz attempt history               |
@@ -144,9 +151,62 @@ curl -X POST http://localhost:8080/api/decks \
     "subject": "Biology",
     "level": "SECONDARY",
     "sourceFileRef": "slides/cell-biology-101.pdf",
+    "parsedContent": "{\"slides\":[{\"index\":1,\"text\":\"The cell is...\"}]}",
     "ownerId": "00000000-0000-0000-0000-000000000000"
   }'
 ```
+
+`parsedContent` is optional: the Python parser's `/parse` JSON response, sent as a **string**
+(e.g. `"parsedContent": "{\"slides\":[...]}"`). It is stored in the `decks.parsed_content` TEXT column but never
+returned in deck responses because it can be large. Instead, every `DeckResponse` carries
+`"canRegenerate": true|false`, which says whether parsed content is stored.
+
+> Schema change: `parsed_content` is a new nullable column. `ddl-auto=update` adds it on the next startup, and
+> existing decks get `NULL` (`canRegenerate: false`).
+
+## Deck management (owner only)
+
+These endpoints take a required `userId` query parameter and return `403 Forbidden` if it isn't the deck's
+owner (`404` if the deck doesn't exist, `400` if `userId` is missing). **This is temporary**: once JWT auth is
+added, the user will come from the token instead.
+
+### Get stored parsed content
+
+```bash
+curl "http://localhost:8080/api/decks/{deckId}/parsed-content?userId={userId}"
+```
+
+Returns `{"parsedContent": "<json string>"}`, or `409 Conflict` if the deck has no stored parsed content.
+
+### Rename a deck
+
+```bash
+curl -X PATCH "http://localhost:8080/api/decks/{deckId}?userId={userId}" \
+  -H "Content-Type: application/json" \
+  -d '{"title": "Cell Biology (revised)"}'
+```
+
+`title` must not be blank and can be at most 200 characters. Returns the updated `DeckResponse`.
+
+### Delete a deck
+
+```bash
+curl -X DELETE "http://localhost:8080/api/decks/{deckId}?userId={userId}"
+```
+
+Returns `204 No Content`. In a single transaction it deletes the deck's battle participants, battles, quiz
+attempts and questions, then the deck itself. This cannot be undone.
+
+### Replace a deck's questions
+
+```bash
+curl -X PUT "http://localhost:8080/api/decks/{deckId}/questions?userId={userId}" \
+  -H "Content-Type: application/json" \
+  -d '{"questions": [ ...same shape as /bulk... ]}'
+```
+
+Deletes all of the deck's existing questions and saves the new ones in one transaction, returning the new
+questions. Existing quiz attempts are kept; their `answersJson` is treated as history.
 
 ### Bulk-save AI-generated questions for a deck
 
