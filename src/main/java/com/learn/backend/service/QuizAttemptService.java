@@ -5,6 +5,7 @@ import com.learn.backend.dto.response.QuizAttemptResponse;
 import com.learn.backend.entity.Deck;
 import com.learn.backend.entity.QuizAttempt;
 import com.learn.backend.entity.User;
+import com.learn.backend.repository.QuestionRepository;
 import com.learn.backend.repository.QuizAttemptRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -21,11 +22,20 @@ public class QuizAttemptService {
     private final QuizAttemptRepository quizAttemptRepository;
     private final UserService userService;
     private final DeckService deckService;
+    private final QuestionRepository questionRepository;
 
     @Transactional
     public QuizAttemptResponse submit(QuizAttemptRequest request) {
         User user = userService.getEntityById(request.getUserId());
         Deck deck = deckService.getEntityById(request.getDeckId());
+
+        long questionCount = questionRepository.countByDeckId(deck.getId());
+        int score = request.getScore();
+        if (score < 0 || score > questionCount) {
+            throw new IllegalArgumentException(
+                    "Invalid score " + score + ": must be between 0 and " + questionCount
+                            + " (number of questions in deck " + deck.getId() + ")");
+        }
 
         QuizAttempt attempt = QuizAttempt.builder()
                 .user(user)
