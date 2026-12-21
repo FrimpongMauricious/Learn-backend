@@ -11,6 +11,8 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -28,6 +30,8 @@ public class DeckController {
     // Replace it with the authenticated user from the JWT once JWT auth is added.
     private static final String USER_ID_DOC = "Id of the requesting user; must be the deck's owner. "
             + "Temporary until JWT auth replaces it.";
+
+    private static final Logger log = LoggerFactory.getLogger(DeckController.class);
 
     private final DeckService deckService;
 
@@ -52,9 +56,16 @@ public class DeckController {
     }
 
     @GetMapping("/user/{userId}")
-    @Operation(summary = "List decks owned by a user")
+    @Operation(summary = "List decks owned by a user",
+            description = "Newest first. Each deck includes questionCount.")
     public ResponseEntity<List<DeckResponse>> getByUser(@PathVariable UUID userId) {
-        return ResponseEntity.ok(deckService.getByOwner(userId));
+        long start = System.nanoTime();
+        List<DeckResponse> decks = deckService.getByOwner(userId);
+        if (log.isDebugEnabled()) {
+            log.debug("GET /api/decks/user/{} returned {} deck(s) in {} ms",
+                    userId, decks.size(), (System.nanoTime() - start) / 1_000_000);
+        }
+        return ResponseEntity.ok(decks);
     }
 
     @GetMapping("/{id}/parsed-content")

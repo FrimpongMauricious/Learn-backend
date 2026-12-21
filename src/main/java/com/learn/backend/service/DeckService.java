@@ -11,7 +11,9 @@ import com.learn.backend.exception.ForbiddenException;
 import com.learn.backend.exception.ResourceNotFoundException;
 import com.learn.backend.repository.BattleParticipantRepository;
 import com.learn.backend.repository.BattleRepository;
+import com.learn.backend.repository.DeckQuestionCount;
 import com.learn.backend.repository.DeckRepository;
+import com.learn.backend.repository.DeckSummary;
 import com.learn.backend.repository.QuestionRepository;
 import com.learn.backend.repository.QuizAttemptRepository;
 import lombok.RequiredArgsConstructor;
@@ -19,7 +21,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -45,18 +49,31 @@ public class DeckService {
                 .parsedContent(request.getParsedContent())
                 .build();
 
-        return toResponse(deckRepository.save(deck));
+        return toResponse(deckRepository.save(deck), 0);
     }
 
+    /** Two queries: the deck summary (without parsedContent) and its question count. */
     @Transactional(readOnly = true)
     public DeckResponse getById(UUID id) {
-        return toResponse(getEntityById(id));
+        DeckSummary summary = deckRepository.findSummaryById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Deck not found: " + id));
+        return toResponse(summary, questionRepository.countByDeckId(id));
     }
 
+    /**
+     * Newest first. Exactly two queries regardless of deck count: one for the summaries (without
+     * parsedContent) and one grouped count of questions per deck.
+     */
     @Transactional(readOnly = true)
     public List<DeckResponse> getByOwner(UUID ownerId) {
-        return deckRepository.findByOwnerId(ownerId).stream()
-                .map(this::toResponse)
+        List<DeckSummary> summaries = deckRepository.findSummariesByOwnerId(ownerId);
+        if (summaries.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, Long> counts = questionRepository.countByDeckOwnerId(ownerId).stream()
+                .collect(Collectors.toMap(DeckQuestionCount::deckId, DeckQuestionCount::questionCount));
+        return summaries.stream()
+                .map(s -> toResponse(s, counts.getOrDefault(s.id(), 0L)))
                 .toList();
     }
 
@@ -74,7 +91,7 @@ public class DeckService {
     public DeckResponse rename(UUID deckId, UUID userId, DeckRenameRequest request) {
         Deck deck = getOwnedEntity(deckId, userId);
         deck.setTitle(request.getTitle().trim());
-        return toResponse(deck);
+        return toResponse(deck, questionRepository.countByDeckId(deckId));
     }
 
     /**
@@ -109,7 +126,7 @@ public class DeckService {
         return deck;
     }
 
-    private DeckResponse toResponse(Deck deck) {
+    private DeckResponse toResponse(Deck deck, long questionCount) {
         return DeckResponse.builder()
                 .id(deck.getId())
                 .title(deck.getTitle())
@@ -118,7 +135,22 @@ public class DeckService {
                 .sourceFileRef(deck.getSourceFileRef())
                 .ownerId(deck.getOwner().getId())
                 .canRegenerate(deck.getParsedContent() != null)
+                .questionCount(questionCount)
                 .createdAt(deck.getCreatedAt())
+                .build();
+    }
+
+    private DeckResponse toResponse(DeckSummary summary, long questionCount) {
+        return DeckResponse.builder()
+                .id(summary.id())
+                .title(summary.title())
+                .subject(summary.subject())
+                .level(summary.level())
+                .sourceFileRef(summary.sourceFileRef())
+                .ownerId(summary.ownerId())
+                .canRegenerate(summary.hasParsedContent())
+                .questionCount(questionCount)
+                .createdAt(summary.createdAt())
                 .build();
     }
 }

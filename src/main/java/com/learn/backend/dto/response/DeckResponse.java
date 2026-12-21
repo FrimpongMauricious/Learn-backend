@@ -25,5 +25,6 @@ public class DeckResponse {
     private UUID ownerId;
     /** True when the deck has stored parsed content, so questions can be regenerated from it. */
     private boolean canRegenerate;
+    private long questionCount;
     private Instant createdAt;
 }

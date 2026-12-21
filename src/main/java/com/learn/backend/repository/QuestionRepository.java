@@ -15,6 +15,11 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
 
     long countByDeckId(UUID deckId);
 
+    /** Question counts for every deck owned by the user, in one grouped query. Decks with no questions are absent. */
+    @Query("select new com.learn.backend.repository.DeckQuestionCount(q.deck.id, count(q)) "
+            + "from Question q where q.deck.owner.id = :ownerId group by q.deck.id")
+    List<DeckQuestionCount> countByDeckOwnerId(@Param("ownerId") UUID ownerId);
+
     @Modifying
     @Query("delete from Question q where q.deck.id = :deckId")
     int deleteByDeckId(@Param("deckId") UUID deckId);
