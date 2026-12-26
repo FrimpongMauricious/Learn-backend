@@ -94,7 +94,7 @@ public class BattleController {
     }
 
     @PostMapping("/{id}/start")
-    @Operation(summary = "Start the battle (host)", description = "Needs at least 2 players. Starts a 3 s countdown.")
+    @Operation(summary = "Start the battle (host)", description = "Needs at least 2 players. Starts a 5 s countdown.")
     @ApiResponse(responseCode = "200", description = "Started (ACTIVE)")
     @ApiResponse(responseCode = "403", description = "Not the host")
     @ApiResponse(responseCode = "404", description = "Battle not found")

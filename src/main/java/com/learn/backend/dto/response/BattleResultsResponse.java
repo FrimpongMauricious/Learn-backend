@@ -1,5 +1,6 @@
 package com.learn.backend.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -18,6 +19,9 @@ import java.util.UUID;
 public class BattleResultsResponse {
 
     private UUID battleId;
+    /** Host only; omitted for everyone else (see BattleInfoResponse.deckId). */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private UUID deckId;
     private String deckTitle;
     private int questionCount;
     private int secondsPerQuestion;

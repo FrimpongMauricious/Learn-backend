@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * The authority for running battles: phase timing, answer acceptance, scoring and ranking. State lives in memory
  * (one {@link LiveGame} per running battle) and is broadcast to RTDB; Postgres is written when a game finishes.
  *
- * Phases: countdown (3 s) -> question i (secondsPerQuestion, or until everyone has answered) -> reveal (4 s)
+ * Phases: countdown (COUNTDOWN_SECONDS) -> question i (secondsPerQuestion, or until everyone has answered) -> reveal (REVEAL_SECONDS)
  * -> next question ... -> finished.
  *
  * Thread safety: every transition and every answer runs under the game's lock. Each transition bumps
@@ -59,7 +59,7 @@ public class BattleEngine {
             game.phase = LiveGame.Phase.COUNTDOWN;
             game.currentIndex = 0;
             game.phaseStartedAt = now;
-            game.phaseEndsAt = now + BattleRules.COUNTDOWN_MS;
+            game.phaseEndsAt = now + BattleRules.COUNTDOWN_SECONDS * 1000L;
             Map<String, Object> update = new LinkedHashMap<>();
             // Reset every server-owned player field for a clean start. `connected` is client-owned: left alone.
             for (LivePlayer p : game.players.values()) {
@@ -71,7 +71,7 @@ public class BattleEngine {
             }
             putMeta(update, game);
             rtdb.update(BattlePayloads.battlePath(game.battleId), update);
-            scheduleNext(game, BattleRules.COUNTDOWN_MS, () -> startQuestion(game, 0));
+            scheduleNext(game, BattleRules.COUNTDOWN_SECONDS * 1000L, () -> startQuestion(game, 0));
         } finally {
             game.lock.unlock();
         }
@@ -303,7 +303,7 @@ public class BattleEngine {
 
         game.phase = LiveGame.Phase.REVEAL;
         game.phaseStartedAt = now;
-        game.phaseEndsAt = now + BattleRules.REVEAL_MS;
+        game.phaseEndsAt = now + BattleRules.REVEAL_SECONDS * 1000L;
 
         Map<String, Object> update = new LinkedHashMap<>();
         update.put("reveal/" + index, Map.of("correctAnswer", question.correctAnswer()));
@@ -323,7 +323,7 @@ public class BattleEngine {
         rtdb.update(BattlePayloads.battlePath(game.battleId), update);
 
         boolean last = index == game.questions.size() - 1;
-        scheduleNext(game, BattleRules.REVEAL_MS, last ? () -> finish(game) : () -> startQuestion(game, index + 1));
+        scheduleNext(game, BattleRules.REVEAL_SECONDS * 1000L, last ? () -> finish(game) : () -> startQuestion(game, index + 1));
     }
 
     private void finish(LiveGame game) {

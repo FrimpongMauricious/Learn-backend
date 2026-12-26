@@ -138,6 +138,7 @@ public class BattleResultsService implements BattleResultSink {
 
         return BattleResultsResponse.builder()
                 .battleId(battle.getId())
+                .deckId(battle.getHost().getId().equals(userId) ? battle.getDeck().getId() : null)
                 .deckTitle(battle.getDeck().getTitle())
                 .questionCount(nz(battle.getQuestionCount()))
                 .secondsPerQuestion(nz(battle.getSecondsPerQuestion()))

@@ -4,8 +4,8 @@ Spring Boot backend for the **Learn** mobile learning app. Handles user accounts
 solo quiz attempts, and battle session records.
 
 Slide parsing and AI question generation are handled by a separate Python microservice. This backend does
-not reimplement that logic — it only exposes an endpoint (`POST /api/decks/{deckId}/questions/bulk`) to
-receive and persist the Python service's generated questions.
+not reimplement that logic — it only exposes an endpoint (`POST /api/decks/{deckId}/questions/bulk?userId=`, owner only) through which the app
+saves the Python service's generated questions.
 
 > **Scope:** core CRUD plus real-time Battle Mode (see [Battle Mode](#battle-mode)). Authentication/JWT and analytics
 > endpoints are not implemented yet.
@@ -103,14 +103,14 @@ OpenAPI spec at `/v3/api-docs`.
 | POST   | `/api/users/login`                   | Log in with email + password                     |
 | GET    | `/api/users/{id}`                    | Fetch a user by id                               |
 | POST   | `/api/decks`                         | Create a new deck                                |
-| GET    | `/api/decks/{id}`                    | Fetch a deck                                     |
-| GET    | `/api/decks/user/{userId}`           | List all decks owned by a user                   |
+| GET    | `/api/decks/{id}?userId=`            | Fetch a deck (owner only)                        |
+| GET    | `/api/decks/user/{userId}?userId=`   | List a user's decks (the same user only: query userId must match the path) |
 | GET    | `/api/decks/{id}/parsed-content?userId=` | Get the deck's stored parser output (owner only) |
 | PATCH  | `/api/decks/{id}?userId=`            | Rename a deck (owner only)                       |
 | DELETE | `/api/decks/{id}?userId=`            | Delete a deck and everything referencing it (owner only) |
-| POST   | `/api/decks/{deckId}/questions/bulk` | Save a batch of AI-generated questions to a deck |
+| POST   | `/api/decks/{deckId}/questions/bulk?userId=` | Save a batch of AI-generated questions to a deck (owner only) |
 | PUT    | `/api/decks/{deckId}/questions?userId=` | Replace all of a deck's questions (owner only) |
-| GET    | `/api/decks/{deckId}/questions`      | List all questions for a deck                    |
+| GET    | `/api/decks/{deckId}/questions?userId=` | List a deck's questions, with answers (owner only) |
 | POST   | `/api/quiz-attempts`                 | Submit a completed solo quiz attempt             |
 | GET    | `/api/quiz-attempts/user/{userId}`   | List a user's quiz attempt history               |
 | GET    | `/api/firebase/token?userId=`        | Firebase custom token for reading battle state   |
@@ -227,7 +227,7 @@ questions. Existing quiz attempts are kept; their `answersJson` is treated as hi
 ### Bulk-save AI-generated questions for a deck
 
 ```bash
-curl -X POST http://localhost:8080/api/decks/11111111-1111-1111-1111-111111111111/questions/bulk \
+curl -X POST "http://localhost:8080/api/decks/11111111-1111-1111-1111-111111111111/questions/bulk?userId={userId}" \
   -H "Content-Type: application/json" \
   -d '{
     "questions": [
@@ -306,7 +306,7 @@ What they enforce:
 
 | Step | Endpoint | Rules |
 |------|----------|-------|
-| Create | `POST /api/battles?userId=` `{ deckId, questionCount?, secondsPerQuestion? }` | Host owns the deck; deck has ≥ 3 questions. `questionCount` 3–20 (default 10; capped at the deck's size), `secondsPerQuestion` 10–30 (default 15). Questions are picked at random with a balanced mix of difficulties. Returns `{ battleId, joinCode, questionCount, secondsPerQuestion, deckTitle, ... }`. |
+| Create | `POST /api/battles?userId=` `{ deckId, questionCount?, secondsPerQuestion? }` | Host owns the deck; deck has ≥ 3 questions. `questionCount` 3–20 (default 10; capped at the deck's size), `secondsPerQuestion` 10–30 (default 15). Questions are picked at random with a balanced mix of difficulties. Returns `{ battleId, joinCode, questionCount, secondsPerQuestion, deckTitle, ... }`. `deckId` is included only for the host, in this and every other battle response (join, settings, start, snapshot, results); other players get `deckTitle` only, so they can't look up the deck's answers mid-battle. |
 | Settings | `PATCH /api/battles/{id}/settings?userId=` `{ questionCount, secondsPerQuestion }` | Host only, WAITING only, `questionCount` ≤ deck size. Re-picks the questions and updates RTDB meta. |
 | Join | `POST /api/battles/join?userId=` `{ code }` | Case-insensitive. 404 if the code is unknown or that battle is over; 409 if it has started or is full (6). Rejoining just returns the battle. |
 | Leave | `POST /api/battles/{id}/leave?userId=` | Lobby: removes you; if the host leaves, the battle is cancelled. In a game: you stay in the ranking and score 0 for the remaining questions. |
@@ -317,8 +317,8 @@ What they enforce:
 
 `userId` query params are **temporary**, as on the deck endpoints, until JWT auth replaces them.
 
-**Phases** (server-timed): `countdown` 3 s → `question` *i* (`secondsPerQuestion`, or sooner once every connected
-player still in the game has answered) → `reveal` 4 s → next question … → `finished`.
+**Phases** (server-timed): `countdown` 5 s → `question` *i* (`secondsPerQuestion`, or sooner once every connected
+player still in the game has answered) → `reveal` 3 s → next question … → `finished`.
 
 **Scoring:** correct = `500 + round(500 × (1 − elapsedMs / (secondsPerQuestion × 1000)))`, clamped to 500–1000;
 wrong or no answer = 0. `elapsedMs` is measured on the server from the question's `phaseStartedAt`. Rank: higher

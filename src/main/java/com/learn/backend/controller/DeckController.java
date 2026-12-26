@@ -48,22 +48,33 @@ public class DeckController {
     }
 
     @GetMapping("/{id}")
-    @Operation(summary = "Get a deck")
+    @Operation(summary = "Get a deck", description = "Owner only.")
     @ApiResponse(responseCode = "200", description = "Deck found")
+    @ApiResponse(responseCode = "403", description = "User does not own the deck")
     @ApiResponse(responseCode = "404", description = "Deck not found")
-    public ResponseEntity<DeckResponse> getById(@PathVariable UUID id) {
-        return ResponseEntity.ok(deckService.getById(id));
+    public ResponseEntity<DeckResponse> getById(
+            @PathVariable UUID id,
+            @Parameter(description = USER_ID_DOC, required = true) @RequestParam UUID userId) {
+        return ResponseEntity.ok(deckService.getById(id, userId));
     }
 
     @GetMapping("/user/{userId}")
     @Operation(summary = "List decks owned by a user",
-            description = "Newest first. Each deck includes questionCount.")
-    public ResponseEntity<List<DeckResponse>> getByUser(@PathVariable UUID userId) {
+            description = "Newest first. Each deck includes questionCount. Only the user themselves may list them.")
+    @ApiResponse(responseCode = "200", description = "Decks returned")
+    @ApiResponse(responseCode = "400", description = "userId query param missing or not a UUID")
+    @ApiResponse(responseCode = "403", description = "userId query param does not match the path userId")
+    public ResponseEntity<List<DeckResponse>> getByUser(
+            @PathVariable("userId") UUID ownerId,
+            // TEMPORARY: the requester's id comes from a query param until JWT auth replaces it.
+            @Parameter(description = "Id of the requesting user; must be the same user as in the path. "
+                    + "Temporary until JWT auth replaces it.", required = true)
+            @RequestParam("userId") UUID requesterId) {
         long start = System.nanoTime();
-        List<DeckResponse> decks = deckService.getByOwner(userId);
+        List<DeckResponse> decks = deckService.getByOwner(ownerId, requesterId);
         if (log.isDebugEnabled()) {
             log.debug("GET /api/decks/user/{} returned {} deck(s) in {} ms",
-                    userId, decks.size(), (System.nanoTime() - start) / 1_000_000);
+                    ownerId, decks.size(), (System.nanoTime() - start) / 1_000_000);
         }
         return ResponseEntity.ok(decks);
     }

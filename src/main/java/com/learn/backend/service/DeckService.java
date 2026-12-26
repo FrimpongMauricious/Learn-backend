@@ -53,11 +53,12 @@ public class DeckService {
         return toResponse(deckRepository.save(deck), 0);
     }
 
-    /** Two queries: the deck summary (without parsedContent) and its question count. */
+    /** Owner only. Two queries: the deck summary (without parsedContent) and its question count. */
     @Transactional(readOnly = true)
-    public DeckResponse getById(UUID id) {
+    public DeckResponse getById(UUID id, UUID userId) {
         DeckSummary summary = deckRepository.findSummaryById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Deck not found: " + id));
+        requireOwner(id, summary.ownerId(), userId);
         return toResponse(summary, questionRepository.countByDeckId(id));
     }
 
@@ -66,7 +67,11 @@ public class DeckService {
      * parsedContent) and one grouped count of questions per deck.
      */
     @Transactional(readOnly = true)
-    public List<DeckResponse> getByOwner(UUID ownerId) {
+    public List<DeckResponse> getByOwner(UUID ownerId, UUID requesterId) {
+        // TEMPORARY: requesterId is a query param until JWT auth replaces it.
+        if (!ownerId.equals(requesterId)) {
+            throw new ForbiddenException("User " + requesterId + " cannot list decks of user " + ownerId);
+        }
         List<DeckSummary> summaries = deckRepository.findSummariesByOwnerId(ownerId);
         if (summaries.isEmpty()) {
             return List.of();
@@ -125,10 +130,24 @@ public class DeckService {
      */
     Deck getOwnedEntity(UUID deckId, UUID userId) {
         Deck deck = getEntityById(deckId);
-        if (!deck.getOwner().getId().equals(userId)) {
+        requireOwner(deckId, deck.getOwner().getId(), userId);
+        return deck;
+    }
+
+    /**
+     * Same check as {@link #getOwnedEntity} (404, then 403) without loading the deck row: one query for the
+     * owner id. TEMPORARY userId param until JWT auth, as above.
+     */
+    void checkOwner(UUID deckId, UUID userId) {
+        UUID ownerId = deckRepository.findOwnerIdById(deckId)
+                .orElseThrow(() -> new ResourceNotFoundException("Deck not found: " + deckId));
+        requireOwner(deckId, ownerId, userId);
+    }
+
+    private static void requireOwner(UUID deckId, UUID ownerId, UUID userId) {
+        if (!ownerId.equals(userId)) {
             throw new ForbiddenException("User " + userId + " does not own deck " + deckId);
         }
-        return deck;
     }
 
     private DeckResponse toResponse(Deck deck, long questionCount) {

@@ -25,10 +25,18 @@ public class QuestionController {
     private final QuestionService questionService;
 
     @PostMapping("/bulk")
-    @Operation(summary = "Add a batch of AI-generated questions to a deck")
-    public ResponseEntity<List<QuestionResponse>> saveBulk(@PathVariable UUID deckId,
-                                                             @Valid @RequestBody BulkQuestionRequest request) {
-        List<QuestionResponse> response = questionService.saveBulk(deckId, request);
+    @Operation(summary = "Add a batch of AI-generated questions to a deck", description = "Owner only.")
+    @ApiResponse(responseCode = "201", description = "Questions saved")
+    @ApiResponse(responseCode = "400", description = "Validation failed, or userId missing / not a UUID")
+    @ApiResponse(responseCode = "403", description = "User does not own the deck")
+    @ApiResponse(responseCode = "404", description = "Deck not found")
+    public ResponseEntity<List<QuestionResponse>> saveBulk(
+            @PathVariable UUID deckId,
+            // TEMPORARY: userId query param stands in for real auth until JWT auth replaces it.
+            @Parameter(description = "Id of the requesting user; must be the deck's owner. "
+                    + "Temporary until JWT auth replaces it.", required = true) @RequestParam UUID userId,
+            @Valid @RequestBody BulkQuestionRequest request) {
+        List<QuestionResponse> response = questionService.saveBulk(deckId, userId, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
@@ -50,8 +58,17 @@ public class QuestionController {
     }
 
     @GetMapping
-    @Operation(summary = "List a deck's questions")
-    public ResponseEntity<List<QuestionResponse>> getByDeck(@PathVariable UUID deckId) {
-        return ResponseEntity.ok(questionService.getByDeck(deckId));
+    @Operation(summary = "List a deck's questions",
+            description = "Owner only, since the response includes the correct answers.")
+    @ApiResponse(responseCode = "200", description = "Questions returned")
+    @ApiResponse(responseCode = "400", description = "userId missing or not a UUID")
+    @ApiResponse(responseCode = "403", description = "User does not own the deck")
+    @ApiResponse(responseCode = "404", description = "Deck not found")
+    public ResponseEntity<List<QuestionResponse>> getByDeck(
+            @PathVariable UUID deckId,
+            // TEMPORARY: userId query param stands in for real auth until JWT auth replaces it.
+            @Parameter(description = "Id of the requesting user; must be the deck's owner. "
+                    + "Temporary until JWT auth replaces it.", required = true) @RequestParam UUID userId) {
+        return ResponseEntity.ok(questionService.getByDeck(deckId, userId));
     }
 }

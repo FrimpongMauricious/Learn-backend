@@ -20,9 +20,10 @@ public class QuestionService {
     private final QuestionRepository questionRepository;
     private final DeckService deckService;
 
+    /** Owner only (TEMPORARY userId param until JWT auth). */
     @Transactional
-    public List<QuestionResponse> saveBulk(UUID deckId, BulkQuestionRequest request) {
-        Deck deck = deckService.getEntityById(deckId);
+    public List<QuestionResponse> saveBulk(UUID deckId, UUID userId, BulkQuestionRequest request) {
+        Deck deck = deckService.getOwnedEntity(deckId, userId);
 
         List<Question> questions = request.getQuestions().stream()
                 .map(q -> toEntity(q, deck))
@@ -51,9 +52,10 @@ public class QuestionService {
                 .toList();
     }
 
+    /** Owner only: the response includes correct answers, so battle participants must not read it. */
     @Transactional(readOnly = true)
-    public List<QuestionResponse> getByDeck(UUID deckId) {
-        deckService.getEntityById(deckId);
+    public List<QuestionResponse> getByDeck(UUID deckId, UUID userId) {
+        deckService.checkOwner(deckId, userId);
         return questionRepository.findByDeckId(deckId).stream()
                 .map(this::toResponse)
                 .toList();

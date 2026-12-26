@@ -15,8 +15,10 @@ public final class BattleRules {
 
     /** Answers arriving up to this long after phaseEndsAt are still accepted (network latency). */
     public static final long ANSWER_GRACE_MS = 300;
-    public static final long COUNTDOWN_MS = 3_000;
-    public static final long REVEAL_MS = 4_000;
+    /** Countdown before question 1, so every player is ready. */
+    public static final int COUNTDOWN_SECONDS = 5;
+    /** Reveal phase after each question (correct answer and scores shown). */
+    public static final int REVEAL_SECONDS = 3;
 
     /** RTDB data for a battle is deleted this long after it finishes or is cancelled. */
     public static final long RTDB_CLEANUP_DELAY_MS = 10 * 60 * 1000L;

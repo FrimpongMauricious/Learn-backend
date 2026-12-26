@@ -22,4 +22,7 @@ public interface DeckRepository extends JpaRepository<Deck, UUID> {
 
     @Query(SUMMARY_SELECT + "where d.id = :id")
     Optional<DeckSummary> findSummaryById(@Param("id") UUID id);
+
+    @Query("select d.owner.id from Deck d where d.id = :id")
+    Optional<UUID> findOwnerIdById(@Param("id") UUID id);
 }

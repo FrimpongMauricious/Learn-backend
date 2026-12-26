@@ -114,7 +114,7 @@ public class BattleService {
         root.put("players", players);
         afterCommit(() -> rtdb.set(BattlePayloads.battlePath(battle.getId()), root));
 
-        return info(battle, 1);
+        return info(battle, 1, userId);
     }
 
     @Transactional
@@ -139,7 +139,7 @@ public class BattleService {
         meta.put("deckQuestionCount", pool.size());
         afterCommit(() -> rtdb.update(BattlePayloads.battlePath(battleId) + "/meta", meta));
 
-        return info(battle, participantRepository.findByBattleId(battleId).size());
+        return info(battle, participantRepository.findByBattleId(battleId).size(), userId);
     }
 
     @Transactional
@@ -158,7 +158,7 @@ public class BattleService {
         List<BattleParticipant> participants = participantRepository.findByBattleId(battleId);
         boolean alreadyIn = participants.stream().anyMatch(p -> p.getUser().getId().equals(userId));
         if (alreadyIn) {
-            return info(battle, participants.size()); // rejoining, e.g. after an app restart
+            return info(battle, participants.size(), userId); // rejoining, e.g. after an app restart
         }
         if (battle.getStatus() == BattleStatus.ACTIVE) {
             throw new ConflictException("This battle has already started");
@@ -177,7 +177,7 @@ public class BattleService {
         Map<String, Object> node = lobbyPlayer(participant);
         afterCommit(() -> rtdb.set(BattlePayloads.battlePath(battleId) + "/players/" + userId, node));
 
-        return info(battle, participants.size() + 1);
+        return info(battle, participants.size() + 1, userId);
     }
 
     @Transactional
@@ -252,7 +252,7 @@ public class BattleService {
                 liveQuestions, players);
         afterCommit(() -> engine.begin(game));
 
-        return info(battle, participants.size());
+        return info(battle, participants.size(), userId);
     }
 
     public AnswerAcceptedResponse answer(UUID battleId, UUID userId, BattleAnswerRequest request) {
@@ -271,7 +271,11 @@ public class BattleService {
         feature.requireEnabled();
         Battle battle = getBattle(battleId);
         requireParticipant(battleId, userId);
-        return engine.snapshot(battleId).orElseGet(() -> storedState(battle));
+        Map<String, Object> state = engine.snapshot(battleId).orElseGet(() -> storedState(battle));
+        if (isHost(battle, userId)) {
+            state.put("deckId", battle.getDeck().getId().toString()); // host only, like the other responses
+        }
+        return state;
     }
 
     @Transactional(readOnly = true)
@@ -374,8 +378,12 @@ public class BattleService {
                 .orElseThrow(() -> new ResourceNotFoundException("Battle not found: " + battleId));
     }
 
+    private static boolean isHost(Battle battle, UUID userId) {
+        return battle.getHost().getId().equals(userId);
+    }
+
     private static void requireHost(Battle battle, UUID userId, String message) {
-        if (!battle.getHost().getId().equals(userId)) {
+        if (!isHost(battle, userId)) {
             throw new ForbiddenException(message);
         }
     }
@@ -393,13 +401,14 @@ public class BattleService {
         }
     }
 
-    private BattleInfoResponse info(Battle battle, int playerCount) {
+    /** deckId only for the host: with it a player could list the deck's questions and answers mid-battle. */
+    private BattleInfoResponse info(Battle battle, int playerCount, UUID viewerId) {
         return BattleInfoResponse.builder()
                 .battleId(battle.getId())
                 .joinCode(battle.getJoinCode())
                 .status(battle.getStatus())
                 .hostId(battle.getHost().getId())
-                .deckId(battle.getDeck().getId())
+                .deckId(isHost(battle, viewerId) ? battle.getDeck().getId() : null)
                 .deckTitle(battle.getDeck().getTitle())
                 .questionCount(nz(battle.getQuestionCount()))
                 .secondsPerQuestion(nz(battle.getSecondsPerQuestion()))

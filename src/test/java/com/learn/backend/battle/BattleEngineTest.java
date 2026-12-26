@@ -19,6 +19,8 @@ class BattleEngineTest {
 
     private static final long T0 = 1_700_000_000_000L;
     private static final int SECONDS = 10;
+    private static final long COUNTDOWN_MS = BattleRules.COUNTDOWN_SECONDS * 1000L;
+    private static final long REVEAL_MS = BattleRules.REVEAL_SECONDS * 1000L;
 
     private final UUID battleId = UUID.randomUUID();
     private final UUID alice = UUID.randomUUID(); // host
@@ -64,17 +66,17 @@ class BattleEngineTest {
     void countdownThenFirstQuestionIsPublishedWithoutItsAnswer() {
         beginGame(3);
         assertThat(status()).isEqualTo("countdown");
-        assertThat(at("meta/phaseEndsAt")).isEqualTo(T0 + 3_000);
+        assertThat(at("meta/phaseEndsAt")).isEqualTo(T0 + COUNTDOWN_MS);
         assertThat(at("questions/0")).isNull(); // not before it starts
 
-        scheduler.advance(2_999);
+        scheduler.advance(COUNTDOWN_MS - 1);
         assertThat(status()).isEqualTo("countdown");
         scheduler.advance(1);
 
         assertThat(status()).isEqualTo("question");
         assertThat(at("meta/currentIndex")).isEqualTo(0);
-        assertThat(at("meta/phaseStartedAt")).isEqualTo(T0 + 3_000);
-        assertThat(at("meta/phaseEndsAt")).isEqualTo(T0 + 3_000 + SECONDS * 1000L);
+        assertThat(at("meta/phaseStartedAt")).isEqualTo(T0 + COUNTDOWN_MS);
+        assertThat(at("meta/phaseEndsAt")).isEqualTo(T0 + COUNTDOWN_MS + SECONDS * 1000L);
         @SuppressWarnings("unchecked")
         Map<String, Object> q0 = (Map<String, Object>) at("questions/0");
         assertThat(q0).containsKeys("text", "options", "difficulty").doesNotContainKey("correctAnswer");
@@ -86,7 +88,7 @@ class BattleEngineTest {
     @Test
     void answersAreHiddenUntilRevealAndEveryoneAnsweringEndsTheQuestionEarly() {
         beginGame(3);
-        scheduler.advance(3_000);
+        scheduler.advance(COUNTDOWN_MS);
 
         scheduler.advance(2_000);
         answer(alice, 0, "B"); // correct after 2 s -> 500 + round(500 * 0.8) = 900
@@ -112,22 +114,22 @@ class BattleEngineTest {
         assertThat(at("players/" + bob + "/lastCorrect")).isEqualTo(false);
         assertThat(at("players/" + bob + "/fastestCorrect")).isEqualTo(false);
         assertThat(at("players/" + bob + "/rank")).isEqualTo(2);
-        assertThat(at("meta/phaseEndsAt")).isEqualTo(clock.millis() + 4_000);
+        assertThat(at("meta/phaseEndsAt")).isEqualTo(clock.millis() + REVEAL_MS);
     }
 
     @Test
     void earlyEndAndTheOriginalTimerCannotBothAdvanceTheQuestion() {
         beginGame(3);
-        scheduler.advance(3_000);
+        scheduler.advance(COUNTDOWN_MS);
         answer(alice, 0, "B");
-        answer(bob, 0, "B"); // early end at t=3 s
+        answer(bob, 0, "B"); // early end as soon as question 0 starts
         assertThat(status()).isEqualTo("reveal");
 
-        // The question-0 timer would have fired at 3 s + 10 s + 300 ms; it must not end anything.
-        scheduler.advance(3_999);
+        // The question-0 timer would have fired at countdown + 10 s + 300 ms; it must not end anything.
+        scheduler.advance(REVEAL_MS - 1);
         assertThat(status()).isEqualTo("reveal");
         assertThat(at("meta/currentIndex")).isEqualTo(0);
-        scheduler.advance(1); // reveal (4 s) is over
+        scheduler.advance(1); // reveal is over
         assertThat(status()).isEqualTo("question");
         assertThat(at("meta/currentIndex")).isEqualTo(1);
 
@@ -144,10 +146,10 @@ class BattleEngineTest {
     @Test
     void timeoutRevealsWithZeroForNonAnswerersAndResetsStreaks() {
         beginGame(3);
-        scheduler.advance(3_000);
+        scheduler.advance(COUNTDOWN_MS);
         answer(alice, 0, "B");
         answer(bob, 0, "B");
-        scheduler.advance(4_000); // question 1; nobody answers
+        scheduler.advance(REVEAL_MS); // question 1; nobody answers
 
         scheduler.advance(SECONDS * 1000L + BattleRules.ANSWER_GRACE_MS);
         assertThat(status()).isEqualTo("reveal");
@@ -162,7 +164,7 @@ class BattleEngineTest {
         beginGame(3);
         assertThatThrownBy(() -> answer(alice, 0, "B"))
                 .isInstanceOf(ConflictException.class).hasMessageContaining("status: countdown");
-        scheduler.advance(3_000);
+        scheduler.advance(COUNTDOWN_MS);
 
         assertThatThrownBy(() -> answer(alice, 1, "B"))
                 .isInstanceOf(ConflictException.class).hasMessageContaining("not the current question");
@@ -181,7 +183,7 @@ class BattleEngineTest {
     @Test
     void answersWithinTheGracePeriodCountAtMinimumPoints() {
         beginGame(3);
-        scheduler.advance(3_000);
+        scheduler.advance(COUNTDOWN_MS);
         scheduler.advance(SECONDS * 1000L + 200); // 200 ms after phaseEndsAt
         answer(alice, 0, "B");
         scheduler.advance(100); // timer fires at +300 ms
@@ -194,7 +196,7 @@ class BattleEngineTest {
     @Test
     void disconnectedPlayersDoNotHoldUpTheQuestion() {
         beginGame(3);
-        scheduler.advance(3_000);
+        scheduler.advance(COUNTDOWN_MS);
         rtdb.simulatePresence(battleId, bob, false);
         answer(alice, 0, "B");
         assertThat(status()).isEqualTo("reveal");
@@ -203,7 +205,7 @@ class BattleEngineTest {
     @Test
     void disconnectingWhenEveryoneElseHasAnsweredEndsTheQuestion() {
         beginGame(3);
-        scheduler.advance(3_000);
+        scheduler.advance(COUNTDOWN_MS);
         answer(alice, 0, "B");
         assertThat(status()).isEqualTo("question");
         rtdb.simulatePresence(battleId, bob, false);
@@ -213,7 +215,7 @@ class BattleEngineTest {
     @Test
     void playersWhoLeaveScoreZeroAndCannotAnswer() {
         beginGame(3);
-        scheduler.advance(3_000);
+        scheduler.advance(COUNTDOWN_MS);
         engine.playerLeft(battleId, bob);
         assertThat(at("players/" + bob + "/left")).isEqualTo(true);
         assertThatThrownBy(() -> answer(bob, 0, "B"))
@@ -226,7 +228,7 @@ class BattleEngineTest {
     @Test
     void tiesShareARank() {
         beginGame(3);
-        scheduler.advance(3_000);
+        scheduler.advance(COUNTDOWN_MS);
         scheduler.advance(1_500);
         answer(alice, 0, "B");
         answer(bob, 0, "B"); // same server time -> same points and same answer time
@@ -239,13 +241,13 @@ class BattleEngineTest {
     @Test
     void finishesAfterTheLastRevealPersistsOnceAndCleansUpRtdbLater() {
         beginGame(3);
-        scheduler.advance(3_000);
+        scheduler.advance(COUNTDOWN_MS);
         for (int i = 0; i < 3; i++) {
             scheduler.advance(1_000);
             answer(alice, i, "B");
             answer(bob, i, i == 1 ? "A" : "B");
             assertThat(status()).isEqualTo("reveal");
-            scheduler.advance(4_000);
+            scheduler.advance(REVEAL_MS);
         }
 
         assertThat(status()).isEqualTo("finished");
@@ -276,7 +278,7 @@ class BattleEngineTest {
     @Test
     void snapshotHasTheSameShapeAsRtdb() {
         beginGame(3);
-        scheduler.advance(3_000);
+        scheduler.advance(COUNTDOWN_MS);
         Map<String, Object> snap = engine.snapshot(battleId).orElseThrow();
         @SuppressWarnings("unchecked")
         Map<String, Object> meta = (Map<String, Object>) snap.get("meta");
