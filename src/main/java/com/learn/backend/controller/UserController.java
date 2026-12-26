@@ -1,37 +1,29 @@
 package com.learn.backend.controller;
 
-import com.learn.backend.dto.request.LoginRequest;
-import com.learn.backend.dto.request.UserRegisterRequest;
 import com.learn.backend.dto.response.UserResponse;
+import com.learn.backend.security.AuthUser;
 import com.learn.backend.service.UserService;
-import jakarta.validation.Valid;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
-
-import java.util.UUID;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/users")
 @RequiredArgsConstructor
+@Tag(name = "Users", description = "The signed-in user")
 public class UserController {
 
     private final UserService userService;
 
-    @PostMapping
-    public ResponseEntity<UserResponse> register(@Valid @RequestBody UserRegisterRequest request) {
-        UserResponse response = userService.register(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
-    }
-
-    @GetMapping("/{id}")
-    public ResponseEntity<UserResponse> getById(@PathVariable UUID id) {
-        return ResponseEntity.ok(userService.getById(id));
-    }
-
-    @PostMapping("/login")
-    public ResponseEntity<UserResponse> login(@Valid @RequestBody LoginRequest request) {
-        return ResponseEntity.ok(userService.login(request));
+    @GetMapping("/me")
+    @Operation(summary = "The current user")
+    public ResponseEntity<UserResponse> me(@Parameter(hidden = true) @AuthenticationPrincipal AuthUser me) {
+        return ResponseEntity.ok(userService.getById(me.id()));
     }
 }

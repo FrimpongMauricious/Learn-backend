@@ -11,6 +11,8 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import com.learn.backend.security.AuthUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -26,11 +28,6 @@ import java.util.UUID;
 @Tag(name = "Decks", description = "Create, read, rename and delete decks")
 public class DeckController {
 
-    // TEMPORARY: the userId query param on the owner-only endpoints below stands in for real auth.
-    // Replace it with the authenticated user from the JWT once JWT auth is added.
-    private static final String USER_ID_DOC = "Id of the requesting user; must be the deck's owner. "
-            + "Temporary until JWT auth replaces it.";
-
     private static final Logger log = LoggerFactory.getLogger(DeckController.class);
 
     private final DeckService deckService;
@@ -41,9 +38,9 @@ public class DeckController {
                     + "It is stored but never returned in deck responses; canRegenerate reports whether it exists.")
     @ApiResponse(responseCode = "201", description = "Deck created")
     @ApiResponse(responseCode = "400", description = "Validation failed")
-    @ApiResponse(responseCode = "404", description = "Owner not found")
-    public ResponseEntity<DeckResponse> create(@Valid @RequestBody DeckCreateRequest request) {
-        DeckResponse response = deckService.create(request);
+        public ResponseEntity<DeckResponse> create(@Parameter(hidden = true) @AuthenticationPrincipal AuthUser me,
+                                               @Valid @RequestBody DeckCreateRequest request) {
+        DeckResponse response = deckService.create(request, me.id());
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
@@ -54,27 +51,19 @@ public class DeckController {
     @ApiResponse(responseCode = "404", description = "Deck not found")
     public ResponseEntity<DeckResponse> getById(
             @PathVariable UUID id,
-            @Parameter(description = USER_ID_DOC, required = true) @RequestParam UUID userId) {
-        return ResponseEntity.ok(deckService.getById(id, userId));
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthUser me) {
+        return ResponseEntity.ok(deckService.getById(id, me.id()));
     }
 
-    @GetMapping("/user/{userId}")
-    @Operation(summary = "List decks owned by a user",
-            description = "Newest first. Each deck includes questionCount. Only the user themselves may list them.")
+    @GetMapping("/mine")
+    @Operation(summary = "List my decks", description = "Newest first. Each deck includes questionCount.")
     @ApiResponse(responseCode = "200", description = "Decks returned")
-    @ApiResponse(responseCode = "400", description = "userId query param missing or not a UUID")
-    @ApiResponse(responseCode = "403", description = "userId query param does not match the path userId")
-    public ResponseEntity<List<DeckResponse>> getByUser(
-            @PathVariable("userId") UUID ownerId,
-            // TEMPORARY: the requester's id comes from a query param until JWT auth replaces it.
-            @Parameter(description = "Id of the requesting user; must be the same user as in the path. "
-                    + "Temporary until JWT auth replaces it.", required = true)
-            @RequestParam("userId") UUID requesterId) {
+    public ResponseEntity<List<DeckResponse>> mine(@Parameter(hidden = true) @AuthenticationPrincipal AuthUser me) {
         long start = System.nanoTime();
-        List<DeckResponse> decks = deckService.getByOwner(ownerId, requesterId);
+        List<DeckResponse> decks = deckService.getMine(me.id());
         if (log.isDebugEnabled()) {
-            log.debug("GET /api/decks/user/{} returned {} deck(s) in {} ms",
-                    ownerId, decks.size(), (System.nanoTime() - start) / 1_000_000);
+            log.debug("GET /api/decks/mine returned {} deck(s) in {} ms",
+                    decks.size(), (System.nanoTime() - start) / 1_000_000);
         }
         return ResponseEntity.ok(decks);
     }
@@ -88,8 +77,8 @@ public class DeckController {
     @ApiResponse(responseCode = "409", description = "Deck has no stored parsed content")
     public ResponseEntity<ParsedContentResponse> getParsedContent(
             @PathVariable UUID id,
-            @Parameter(description = USER_ID_DOC, required = true) @RequestParam UUID userId) {
-        return ResponseEntity.ok(deckService.getParsedContent(id, userId));
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthUser me) {
+        return ResponseEntity.ok(deckService.getParsedContent(id, me.id()));
     }
 
     @PatchMapping("/{id}")
@@ -100,9 +89,9 @@ public class DeckController {
     @ApiResponse(responseCode = "404", description = "Deck not found")
     public ResponseEntity<DeckResponse> rename(
             @PathVariable UUID id,
-            @Parameter(description = USER_ID_DOC, required = true) @RequestParam UUID userId,
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthUser me,
             @Valid @RequestBody DeckRenameRequest request) {
-        return ResponseEntity.ok(deckService.rename(id, userId, request));
+        return ResponseEntity.ok(deckService.rename(id, me.id(), request));
     }
 
     @DeleteMapping("/{id}")
@@ -113,8 +102,8 @@ public class DeckController {
     @ApiResponse(responseCode = "404", description = "Deck not found")
     public ResponseEntity<Void> delete(
             @PathVariable UUID id,
-            @Parameter(description = USER_ID_DOC, required = true) @RequestParam UUID userId) {
-        deckService.delete(id, userId);
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthUser me) {
+        deckService.delete(id, me.id());
         return ResponseEntity.noContent().build();
     }
 }

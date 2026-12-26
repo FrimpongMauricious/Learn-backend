@@ -25,9 +25,10 @@ public class QuizAttemptService {
     private final QuestionRepository questionRepository;
 
     @Transactional
-    public QuizAttemptResponse submit(QuizAttemptRequest request) {
-        User user = userService.getEntityById(request.getUserId());
-        Deck deck = deckService.getEntityById(request.getDeckId());
+    /** For the given (authenticated) user, on a deck they own (403 otherwise: decks are private). */
+    public QuizAttemptResponse submit(UUID userId, QuizAttemptRequest request) {
+        User user = userService.getEntityById(userId);
+        Deck deck = deckService.getOwnedEntity(request.getDeckId(), userId);
 
         long questionCount = questionRepository.countByDeckId(deck.getId());
         int score = request.getScore();

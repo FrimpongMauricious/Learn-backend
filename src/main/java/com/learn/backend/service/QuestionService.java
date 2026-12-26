@@ -20,7 +20,7 @@ public class QuestionService {
     private final QuestionRepository questionRepository;
     private final DeckService deckService;
 
-    /** Owner only (TEMPORARY userId param until JWT auth). */
+    /** Owner only. */
     @Transactional
     public List<QuestionResponse> saveBulk(UUID deckId, UUID userId, BulkQuestionRequest request) {
         Deck deck = deckService.getOwnedEntity(deckId, userId);

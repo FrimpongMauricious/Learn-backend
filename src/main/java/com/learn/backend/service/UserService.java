@@ -22,8 +22,12 @@ public class UserService {
     private final UserRepository userRepository;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
+    /** A BCrypt hash of a random password: compared against when the email is unknown, so timing matches. */
+    private static final String DUMMY_HASH = new BCryptPasswordEncoder()
+            .encode(UUID.randomUUID().toString());
+
     @Transactional
-    public UserResponse register(UserRegisterRequest request) {
+    User createUser(UserRegisterRequest request) {
         if (userRepository.existsByEmail(request.getEmail())) {
             throw new DuplicateResourceException("Email already registered: " + request.getEmail());
         }
@@ -38,26 +42,24 @@ public class UserService {
                 .isPremium(false)
                 .build();
 
-        return toResponse(userRepository.save(user));
+        return userRepository.save(user);
     }
 
     @Transactional(readOnly = true)
     public UserResponse getById(UUID id) {
-        User user = userRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + id));
-        return toResponse(user);
+        return toResponse(getEntityById(id));
     }
 
+    /** The identical InvalidCredentialsException for an unknown email and a wrong password. */
     @Transactional(readOnly = true)
-    public UserResponse login(LoginRequest request) {
-        User user = userRepository.findByEmail(request.getEmail())
-                .orElseThrow(InvalidCredentialsException::new);
-
-        if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
+    User authenticate(LoginRequest request) {
+        User user = userRepository.findByEmail(request.getEmail()).orElse(null);
+        String hash = user != null ? user.getPasswordHash() : DUMMY_HASH;
+        boolean matches = passwordEncoder.matches(request.getPassword(), hash);
+        if (user == null || !matches) {
             throw new InvalidCredentialsException();
         }
-
-        return toResponse(user);
+        return user;
     }
 
     User getEntityById(UUID id) {
@@ -65,7 +67,7 @@ public class UserService {
                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + id));
     }
 
-    private UserResponse toResponse(User user) {
+    UserResponse toResponse(User user) {
         return UserResponse.builder()
                 .id(user.getId())
                 .email(user.getEmail())

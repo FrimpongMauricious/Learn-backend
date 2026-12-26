@@ -8,7 +8,6 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-import java.util.UUID;
 
 @Getter
 @Setter
@@ -29,7 +28,4 @@ public class DeckCreateRequest {
 
     /** Optional: the parser's /parse JSON response, stored as a string. */
     private String parsedContent;
-
-    @NotNull
-    private UUID ownerId;
 }

@@ -7,17 +7,17 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import com.learn.backend.security.AuthUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Clock;
-import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/firebase")
@@ -33,19 +33,17 @@ public class FirebaseController {
 
     @GetMapping("/token")
     @Operation(summary = "Get a Firebase custom token",
-            description = "The token's uid is the backend user id. Sign in with signInWithCustomToken, then read "
+            description = "Minted for the authenticated user: the token's uid is their backend user id. Sign in with signInWithCustomToken, then read "
                     + "/battles/{battleId}. serverTime lets the app correct for clock skew.")
     @ApiResponse(responseCode = "200", description = "Token minted")
     @ApiResponse(responseCode = "404", description = "User not found")
     @ApiResponse(responseCode = "503", description = "Battles / Firebase not configured")
     public ResponseEntity<FirebaseTokenResponse> token(
-            // TEMPORARY: userId query param stands in for real auth until JWT auth replaces it.
-            @Parameter(description = "Id of the user to sign in. Temporary until JWT auth replaces it.",
-                    required = true) @RequestParam UUID userId) {
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthUser me) {
         BattleFeature.TokenMinter minter = feature.requireTokenMinter();
-        userService.getById(userId); // 404 if missing
+        userService.getById(me.id()); // 404 if the account no longer exists
         try {
-            String token = minter.mint(userId.toString());
+            String token = minter.mint(me.id().toString());
             return ResponseEntity.ok(new FirebaseTokenResponse(token, clock.millis()));
         } catch (Exception e) {
             log.error("Could not mint a Firebase custom token ({})", e.getClass().getSimpleName());

@@ -17,9 +17,6 @@ import java.util.UUID;
 public class QuizAttemptRequest {
 
     @NotNull
-    private UUID userId;
-
-    @NotNull
     private UUID deckId;
 
     @Min(0)

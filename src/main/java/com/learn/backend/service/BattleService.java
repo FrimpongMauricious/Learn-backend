@@ -53,8 +53,7 @@ import java.util.stream.Collectors;
 /**
  * Battle lobby and lifecycle (Postgres + RTDB). The running game itself is {@link BattleEngine}.
  *
- * Every method takes the acting user's id from a userId query param. TEMPORARY: replace with the authenticated
- * user from the JWT once JWT auth is added.
+ * Every method takes the acting user's id: the authenticated user (from the access token).
  *
  * RTDB writes for lobby changes are made after the transaction commits, so phones never see a change that was
  * rolled back.

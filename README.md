@@ -4,16 +4,17 @@ Spring Boot backend for the **Learn** mobile learning app. Handles user accounts
 solo quiz attempts, and battle session records.
 
 Slide parsing and AI question generation are handled by a separate Python microservice. This backend does
-not reimplement that logic — it only exposes an endpoint (`POST /api/decks/{deckId}/questions/bulk?userId=`, owner only) through which the app
+not reimplement that logic — it only exposes an endpoint (`POST /api/decks/{deckId}/questions/bulk`, owner only) through which the app
 saves the Python service's generated questions.
 
-> **Scope:** core CRUD plus real-time Battle Mode (see [Battle Mode](#battle-mode)). Authentication/JWT and analytics
-> endpoints are not implemented yet.
+> **Scope:** JWT authentication (see [Authentication](#authentication)), core CRUD and real-time Battle Mode
+> (see [Battle Mode](#battle-mode)). Analytics endpoints are not implemented yet.
 
 ## Tech stack
 
 - Java 17
-- Spring Boot 3.3 (Web, Data JPA, Validation)
+- Spring Boot 3.3 (Web, Data JPA, Validation, Security)
+- JJWT (HS256 access tokens)
 - PostgreSQL
 - Maven
 - Lombok
@@ -33,6 +34,11 @@ hardcoded anywhere in the repo.
 | `FIREBASE_CREDENTIALS_PATH` | Path to the Firebase service-account JSON (Battle Mode) | `./firebase-service-account.json` |
 | `FIREBASE_DATABASE_URL` | Realtime Database URL (Battle Mode) | `https://your-project-id-default-rtdb.firebaseio.com` |
 | `BATTLES_FAKE_RTDB` | (Optional, local testing only) `true` runs battles against an in-memory RTDB stand-in | `false` |
+| `JWT_SECRET`  | **Required.** HS256 signing key for access tokens, at least 32 bytes | output of `openssl rand -base64 48` |
+
+`JWT_SECRET` is required: the app refuses to start if it is missing or shorter than 32 bytes, with an error saying
+so. Generate one with `openssl rand -base64 48` (64 characters). Keep it secret, use a different one per
+environment, and note that changing it logs everyone out of their access tokens (refresh tokens keep working).
 
 The two `FIREBASE_*` variables are optional: without them the app starts normally, logs an error saying battles
 aren't configured, and every battle endpoint returns `503 Battles are not configured`.
@@ -55,6 +61,7 @@ variables manually every session.
    DB_URL=jdbc:postgresql://your-neon-host/your-db?sslmode=require
    DB_USERNAME=your_username
    DB_PASSWORD=your_password
+   JWT_SECRET=<output of: openssl rand -base64 48>
    ```
 
 `.env` is already listed in `.gitignore` and will never be committed — only `.env.example` (with
@@ -99,36 +106,84 @@ OpenAPI spec at `/v3/api-docs`.
 
 | Method | Path                                 | Description                                      |
 |--------|--------------------------------------|--------------------------------------------------|
-| POST   | `/api/users`                         | Register a new user                              |
-| POST   | `/api/users/login`                   | Log in with email + password                     |
-| GET    | `/api/users/{id}`                    | Fetch a user by id                               |
-| POST   | `/api/decks`                         | Create a new deck                                |
-| GET    | `/api/decks/{id}?userId=`            | Fetch a deck (owner only)                        |
-| GET    | `/api/decks/user/{userId}?userId=`   | List a user's decks (the same user only: query userId must match the path) |
-| GET    | `/api/decks/{id}/parsed-content?userId=` | Get the deck's stored parser output (owner only) |
-| PATCH  | `/api/decks/{id}?userId=`            | Rename a deck (owner only)                       |
-| DELETE | `/api/decks/{id}?userId=`            | Delete a deck and everything referencing it (owner only) |
-| POST   | `/api/decks/{deckId}/questions/bulk?userId=` | Save a batch of AI-generated questions to a deck (owner only) |
-| PUT    | `/api/decks/{deckId}/questions?userId=` | Replace all of a deck's questions (owner only) |
-| GET    | `/api/decks/{deckId}/questions?userId=` | List a deck's questions, with answers (owner only) |
-| POST   | `/api/quiz-attempts`                 | Submit a completed solo quiz attempt             |
-| GET    | `/api/quiz-attempts/user/{userId}`   | List a user's quiz attempt history               |
-| GET    | `/api/firebase/token?userId=`        | Firebase custom token for reading battle state   |
-| POST   | `/api/battles?userId=`               | Create a battle (host)                           |
-| PATCH  | `/api/battles/{id}/settings?userId=` | Change question count / seconds (host, lobby)    |
-| POST   | `/api/battles/join?userId=`          | Join by code                                     |
-| POST   | `/api/battles/{id}/leave?userId=`    | Leave                                            |
-| POST   | `/api/battles/{id}/start?userId=`    | Start (host, 2+ players)                         |
-| POST   | `/api/battles/{id}/answer?userId=`   | Answer the current question                      |
-| GET    | `/api/battles/{id}?userId=`          | State snapshot for reconnecting (participants)   |
-| GET    | `/api/battles/{id}/results?userId=`  | Final ranking and answer review (participants)   |
+| POST   | `/api/auth/register`                 | Create an account → tokens + user (public, rate limited) |
+| POST   | `/api/auth/login`                    | Log in → tokens + user (public, rate limited)    |
+| POST   | `/api/auth/refresh`                  | Rotate the refresh token → new token pair (public) |
+| POST   | `/api/auth/logout`                   | Revoke a refresh token                           |
+| GET    | `/api/users/me`                      | The current user                                 |
+| GET    | `/api/health`                        | Liveness check (public)                          |
+| POST   | `/api/decks`                         | Create a deck (owned by you)                     |
+| GET    | `/api/decks/mine`                    | List your decks, newest first                    |
+| GET    | `/api/decks/{id}`                    | Fetch a deck (owner only)                        |
+| GET    | `/api/decks/{id}/parsed-content`     | Get the deck's stored parser output (owner only) |
+| PATCH  | `/api/decks/{id}`                    | Rename a deck (owner only)                       |
+| DELETE | `/api/decks/{id}`                    | Delete a deck and everything referencing it (owner only) |
+| POST   | `/api/decks/{deckId}/questions/bulk` | Save a batch of AI-generated questions to a deck (owner only) |
+| PUT    | `/api/decks/{deckId}/questions`      | Replace all of a deck's questions (owner only)   |
+| GET    | `/api/decks/{deckId}/questions`      | List a deck's questions, with answers (owner only) |
+| POST   | `/api/quiz-attempts`                 | Submit a completed solo quiz attempt (your deck) |
+| GET    | `/api/quiz-attempts/mine`            | Your quiz attempt history                        |
+| GET    | `/api/firebase/token`                | Firebase custom token for reading battle state   |
+| POST   | `/api/battles`                       | Create a battle (host)                           |
+| PATCH  | `/api/battles/{id}/settings`         | Change question count / seconds (host, lobby)    |
+| POST   | `/api/battles/join`                  | Join by code                                     |
+| POST   | `/api/battles/{id}/leave`            | Leave                                            |
+| POST   | `/api/battles/{id}/start`            | Start (host, 2+ players)                         |
+| POST   | `/api/battles/{id}/answer`           | Answer the current question                      |
+| GET    | `/api/battles/{id}`                  | State snapshot for reconnecting (participants)   |
+| GET    | `/api/battles/{id}/results`          | Final ranking and answer review (participants)   |
+
+Everything except the endpoints marked *public*, Swagger UI and `/v3/api-docs` needs
+`Authorization: Bearer <accessToken>`. The user always comes from the token; no endpoint takes a user id.
+
+## Authentication
+
+Stateless JWT auth (no sessions, no cookies, CSRF disabled).
+
+| Token | Lifetime | What it is |
+|-------|----------|------------|
+| Access token | 15 minutes | HS256 JWT signed with `JWT_SECRET`; `sub` = user id, plus `username`. Send as `Authorization: Bearer <token>`. |
+| Refresh token | 30 days | Random opaque string (32 bytes, base64url), **not** a JWT. Only its SHA-256 hash is stored, in `refresh_tokens`. |
+
+**Flow**
+
+1. `POST /api/auth/register` or `POST /api/auth/login` → `{ accessToken, refreshToken, user }`.
+2. Call the API with `Authorization: Bearer <accessToken>`.
+3. When a call returns `401` with `"Access token expired"`, call `POST /api/auth/refresh { refreshToken }` →
+   `{ accessToken, refreshToken }`, store **both** (the old refresh token is now revoked), and retry.
+4. `POST /api/auth/logout { refreshToken }` (with the access token) revokes that refresh token. The access token
+   remains valid until it expires, at most 15 minutes.
+
+**Rules**
+
+- Rotation: every refresh revokes the presented token (`revokedAt`, `replacedBy` = the new token's row) and
+  issues a new one.
+- Reuse detection: presenting a refresh token that was already revoked (rotated away *or* logged out) means
+  someone else has a copy, so **all** of that user's refresh tokens are revoked and every device must log in
+  again (`401 Refresh token has been revoked`). Clients must therefore discard a refresh token after using it
+  and after logout.
+- Login returns the identical `401 Invalid credentials` for an unknown email and a wrong password.
+- Rate limit: `POST /api/auth/login` and `POST /api/auth/register` allow 10 attempts per IP per 15 minutes each,
+  then `429 Too Many Requests` with a `Retry-After` header. The limit is in memory, per instance. It uses the
+  connection's IP: behind a reverse proxy set `server.forward-headers-strategy=native` (or `framework`) so the
+  real client IP is used.
+- Errors (`401`, `403`, `429`) use the same JSON `ErrorResponse` as every other error:
+  `{ timestamp, status, error, message, details }`. `401` messages: `Authentication required` (no token),
+  `Access token expired`, `Invalid access token`.
+- Tokens and passwords are never logged. Expired refresh-token rows are deleted daily.
+
+**Swagger:** open `/swagger-ui/index.html`, call `POST /api/auth/login`, copy `accessToken`, click **Authorize**
+and paste it (without `Bearer `). Every request then sends it.
+
+> Schema change: a new `refresh_tokens` table (id, user_id, token_hash unique, expires_at, revoked_at, created_at,
+> replaced_by). `ddl-auto=update` creates it on startup.
 
 ## Example requests
 
-### Register a user
+### Register
 
 ```bash
-curl -X POST http://localhost:8080/api/users \
+curl -X POST http://localhost:8080/api/auth/register \
   -H "Content-Type: application/json" \
   -d '{
     "email": "student@example.com",
@@ -137,10 +192,13 @@ curl -X POST http://localhost:8080/api/users \
   }'
 ```
 
+`201 Created` with `{ "accessToken": "...", "refreshToken": "...", "user": { id, email, username, isPremium, createdAt } }`.
+`409` if the email or username is taken.
+
 ### Log in
 
 ```bash
-curl -X POST http://localhost:8080/api/users/login \
+curl -X POST http://localhost:8080/api/auth/login \
   -H "Content-Type: application/json" \
   -d '{
     "email": "student@example.com",
@@ -148,27 +206,35 @@ curl -X POST http://localhost:8080/api/users/login \
   }'
 ```
 
-Returns `200 OK` with the same `UserResponse` shape as registration on success, or `401 Unauthorized` with
-`{"error": "Invalid credentials"}` if the email doesn't exist or the password is wrong — the response is
-identical in both cases so a client can't use it to enumerate registered emails. This endpoint is not JWT-based
-yet; it's a plain credential check for the upcoming React Native app, with token-based auth to follow in a
-later stage.
+`200 OK` with the same shape as register, or `401` `Invalid credentials`.
 
-> No schema change was needed for this endpoint — it only reads the existing `users` table — so a plain
-> restart/redeploy is enough; no migration step required.
+### Refresh and log out
+
+```bash
+curl -X POST http://localhost:8080/api/auth/refresh \
+  -H "Content-Type: application/json" \
+  -d '{"refreshToken": "<refreshToken>"}'
+
+curl -X POST http://localhost:8080/api/auth/logout \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"refreshToken": "<refreshToken>"}'
+```
+
+The examples below assume `ACCESS_TOKEN` holds a current access token.
 
 ### Create a deck
 
 ```bash
 curl -X POST http://localhost:8080/api/decks \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "title": "Intro to Cell Biology",
     "subject": "Biology",
     "level": "SECONDARY",
     "sourceFileRef": "slides/cell-biology-101.pdf",
-    "parsedContent": "{\"slides\":[{\"index\":1,\"text\":\"The cell is...\"}]}",
-    "ownerId": "00000000-0000-0000-0000-000000000000"
+    "parsedContent": "{\"slides\":[{\"index\":1,\"text\":\"The cell is...\"}]}"
   }'
 ```
 
@@ -182,14 +248,13 @@ returned in deck responses because it can be large. Instead, every `DeckResponse
 
 ## Deck management (owner only)
 
-These endpoints take a required `userId` query parameter and return `403 Forbidden` if it isn't the deck's
-owner (`404` if the deck doesn't exist, `400` if `userId` is missing). **This is temporary**: once JWT auth is
-added, the user will come from the token instead.
+Decks are private. These endpoints return `403 Forbidden` if the authenticated user isn't the deck's owner and
+`404` if the deck doesn't exist. List your own decks with `GET /api/decks/mine`.
 
 ### Get stored parsed content
 
 ```bash
-curl "http://localhost:8080/api/decks/{deckId}/parsed-content?userId={userId}"
+curl -H "Authorization: Bearer $ACCESS_TOKEN" "http://localhost:8080/api/decks/{deckId}/parsed-content"
 ```
 
 Returns `{"parsedContent": "<json string>"}`, or `409 Conflict` if the deck has no stored parsed content.
@@ -197,7 +262,8 @@ Returns `{"parsedContent": "<json string>"}`, or `409 Conflict` if the deck has 
 ### Rename a deck
 
 ```bash
-curl -X PATCH "http://localhost:8080/api/decks/{deckId}?userId={userId}" \
+curl -X PATCH "http://localhost:8080/api/decks/{deckId}" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"title": "Cell Biology (revised)"}'
 ```
@@ -207,7 +273,7 @@ curl -X PATCH "http://localhost:8080/api/decks/{deckId}?userId={userId}" \
 ### Delete a deck
 
 ```bash
-curl -X DELETE "http://localhost:8080/api/decks/{deckId}?userId={userId}"
+curl -X DELETE -H "Authorization: Bearer $ACCESS_TOKEN" "http://localhost:8080/api/decks/{deckId}"
 ```
 
 Returns `204 No Content`. In a single transaction it deletes the deck's battle participants, battles, quiz
@@ -216,7 +282,8 @@ attempts and questions, then the deck itself. This cannot be undone.
 ### Replace a deck's questions
 
 ```bash
-curl -X PUT "http://localhost:8080/api/decks/{deckId}/questions?userId={userId}" \
+curl -X PUT "http://localhost:8080/api/decks/{deckId}/questions" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"questions": [ ...same shape as /bulk... ]}'
 ```
@@ -227,7 +294,8 @@ questions. Existing quiz attempts are kept; their `answersJson` is treated as hi
 ### Bulk-save AI-generated questions for a deck
 
 ```bash
-curl -X POST "http://localhost:8080/api/decks/11111111-1111-1111-1111-111111111111/questions/bulk?userId={userId}" \
+curl -X POST "http://localhost:8080/api/decks/11111111-1111-1111-1111-111111111111/questions/bulk" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "questions": [
@@ -246,9 +314,9 @@ curl -X POST "http://localhost:8080/api/decks/11111111-1111-1111-1111-1111111111
 
 ```bash
 curl -X POST http://localhost:8080/api/quiz-attempts \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "userId": "00000000-0000-0000-0000-000000000000",
     "deckId": "11111111-1111-1111-1111-111111111111",
     "score": 8,
     "answersJson": "{\"q1\":\"Mitochondria\"}"
@@ -280,9 +348,9 @@ write nothing except their own presence flag.
 5. Install the security rules (below), then restart the app. The log line
    `Firebase initialised for Battle Mode` confirms it.
 
-The phone app signs in to Firebase with `GET /api/firebase/token?userId=...` →
-`{ "token": "...", "serverTime": <epoch ms> }` and `signInWithCustomToken(token)`. The Firebase `uid` is the backend
-user id. Use `serverTime` to work out the phone's clock offset, because every RTDB time is **server** epoch ms.
+The phone app signs in to Firebase with `GET /api/firebase/token` (with its access token) →
+`{ "token": "...", "serverTime": <epoch ms> }` and `signInWithCustomToken(token)`. The token is minted for the
+authenticated user only; its Firebase `uid` is their backend user id. Use `serverTime` to work out the phone's clock offset, because every RTDB time is **server** epoch ms.
 
 > Local testing without Firebase: `BATTLES_FAKE_RTDB=true` runs battles against an in-memory stand-in, so the
 > REST endpoints can be exercised in Swagger. Phones get nothing and `/api/firebase/token` returns 503. Don't
@@ -306,16 +374,16 @@ What they enforce:
 
 | Step | Endpoint | Rules |
 |------|----------|-------|
-| Create | `POST /api/battles?userId=` `{ deckId, questionCount?, secondsPerQuestion? }` | Host owns the deck; deck has ≥ 3 questions. `questionCount` 3–20 (default 10; capped at the deck's size), `secondsPerQuestion` 10–30 (default 15). Questions are picked at random with a balanced mix of difficulties. Returns `{ battleId, joinCode, questionCount, secondsPerQuestion, deckTitle, ... }`. `deckId` is included only for the host, in this and every other battle response (join, settings, start, snapshot, results); other players get `deckTitle` only, so they can't look up the deck's answers mid-battle. |
-| Settings | `PATCH /api/battles/{id}/settings?userId=` `{ questionCount, secondsPerQuestion }` | Host only, WAITING only, `questionCount` ≤ deck size. Re-picks the questions and updates RTDB meta. |
-| Join | `POST /api/battles/join?userId=` `{ code }` | Case-insensitive. 404 if the code is unknown or that battle is over; 409 if it has started or is full (6). Rejoining just returns the battle. |
-| Leave | `POST /api/battles/{id}/leave?userId=` | Lobby: removes you; if the host leaves, the battle is cancelled. In a game: you stay in the ranking and score 0 for the remaining questions. |
-| Start | `POST /api/battles/{id}/start?userId=` | Host only (403), ≥ 2 players (409), WAITING only. |
-| Answer | `POST /api/battles/{id}/answer?userId=` `{ questionIndex, option }` | `option` is the option's exact text. Accepted only for the current question, once, while `status` is `question`, up to 300 ms after `phaseEndsAt`. The response doesn't say whether you were right. |
-| Snapshot | `GET /api/battles/{id}?userId=` | Participants only. `{ battleId, serverTime, meta, players }`, the same shape as RTDB. |
-| Results | `GET /api/battles/{id}/results?userId=` | Participants only, after it finishes. Ranking with `correctCount`, `bestStreak`, `avgAnswerMs`, and every question with the correct answer and your answer. |
+| Create | `POST /api/battles` `{ deckId, questionCount?, secondsPerQuestion? }` | Host owns the deck; deck has ≥ 3 questions. `questionCount` 3–20 (default 10; capped at the deck's size), `secondsPerQuestion` 10–30 (default 15). Questions are picked at random with a balanced mix of difficulties. Returns `{ battleId, joinCode, questionCount, secondsPerQuestion, deckTitle, ... }`. `deckId` is included only for the host, in this and every other battle response (join, settings, start, snapshot, results); other players get `deckTitle` only, so they can't look up the deck's answers mid-battle. |
+| Settings | `PATCH /api/battles/{id}/settings` `{ questionCount, secondsPerQuestion }` | Host only, WAITING only, `questionCount` ≤ deck size. Re-picks the questions and updates RTDB meta. |
+| Join | `POST /api/battles/join` `{ code }` | Case-insensitive. 404 if the code is unknown or that battle is over; 409 if it has started or is full (6). Rejoining just returns the battle. |
+| Leave | `POST /api/battles/{id}/leave` | Lobby: removes you; if the host leaves, the battle is cancelled. In a game: you stay in the ranking and score 0 for the remaining questions. |
+| Start | `POST /api/battles/{id}/start` | Host only (403), ≥ 2 players (409), WAITING only. |
+| Answer | `POST /api/battles/{id}/answer` `{ questionIndex, option }` | `option` is the option's exact text. Accepted only for the current question, once, while `status` is `question`, up to 300 ms after `phaseEndsAt`. The response doesn't say whether you were right. |
+| Snapshot | `GET /api/battles/{id}` | Participants only. `{ battleId, serverTime, meta, players }`, the same shape as RTDB. |
+| Results | `GET /api/battles/{id}/results` | Participants only, after it finishes. Ranking with `correctCount`, `bestStreak`, `avgAnswerMs`, and every question with the correct answer and your answer. |
 
-`userId` query params are **temporary**, as on the deck endpoints, until JWT auth replaces them.
+All battle endpoints act as the authenticated user (from the access token).
 
 **Phases** (server-timed): `countdown` 5 s → `question` *i* (`secondsPerQuestion`, or sooner once every connected
 player still in the game has answered) → `reveal` 3 s → next question … → `finished`.
@@ -364,12 +432,13 @@ new scores and ranks are published together at `reveal`.
 ```text
 src/main/java/com/learn/backend
 ├── battle      # Battle Mode engine, rules, scoring, RTDB writer (+ rtdb/ implementations)
-├── config      # cross-cutting config (JPA converters, Firebase, schema fix-ups)
+├── config      # cross-cutting config (JPA converters, Firebase, OpenAPI, schema fix-ups)
 ├── controller  # REST controllers
 ├── dto         # request/response DTOs
 ├── entity      # JPA entities
 ├── enums       # shared enums (Level, Difficulty, BattleStatus)
 ├── exception   # custom exceptions + @RestControllerAdvice handler
 ├── repository  # Spring Data JPA repositories
+├── security    # JWT service and filter, security config, login/register rate limit
 └── service     # business logic
 ```

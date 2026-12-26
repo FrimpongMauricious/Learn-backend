@@ -10,6 +10,9 @@ import com.learn.backend.repository.DeckRepository;
 import com.learn.backend.repository.DeckSummary;
 import com.learn.backend.repository.QuestionRepository;
 import com.learn.backend.repository.QuizAttemptRepository;
+import com.learn.backend.security.JwtService;
+import com.learn.backend.security.TestTokens;
+import com.learn.backend.security.WebSecurityTestConfig;
 import com.learn.backend.service.DeckService;
 import com.learn.backend.service.QuestionService;
 import com.learn.backend.service.UserService;
@@ -19,8 +22,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.time.Instant;
 import java.util.List;
@@ -39,11 +45,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Owner checks on the deck endpoints (reads, the user's deck list, bulk add and replace of questions), through HTTP (controller, the real DeckService/QuestionService,
- * GlobalExceptionHandler). Only the repositories are mocked; no database.
+ * Deck ownership through HTTP with the real security chain: the user comes from the access token. Controllers,
+ * the real DeckService/QuestionService and GlobalExceptionHandler; only the repositories are mocked.
  */
 @WebMvcTest(controllers = {QuestionController.class, DeckController.class})
-@Import({QuestionService.class, DeckService.class})
+@Import({WebSecurityTestConfig.class, QuestionService.class, DeckService.class})
+@TestPropertySource(properties = TestTokens.SECRET_PROPERTY)
 class DeckOwnershipWebTest {
 
     private final UUID owner = UUID.randomUUID();
@@ -58,6 +65,8 @@ class DeckOwnershipWebTest {
 
     @Autowired
     private MockMvc mvc;
+    @Autowired
+    private JwtService jwt;
 
     @MockBean
     private DeckRepository deckRepository;
@@ -96,61 +105,73 @@ class DeckOwnershipWebTest {
         when(questionRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
     }
 
-    // ---- GET /api/decks/user/{userId}?userId=
-
-    @Test
-    void listingAnotherUsersDecksIs403() throws Exception {
-        mvc.perform(get("/api/decks/user/{userId}", owner).param("userId", stranger.toString()))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.status").value(403));
-        verify(deckRepository, never()).findSummariesByOwnerId(any());
+    private MockHttpServletRequestBuilder as(UUID user, MockHttpServletRequestBuilder request) {
+        return request.header(HttpHeaders.AUTHORIZATION, WebSecurityTestConfig.bearer(jwt, user));
     }
 
+    // ---- GET /api/decks/mine
+
     @Test
-    void listingOwnDecksWorks() throws Exception {
-        mvc.perform(get("/api/decks/user/{userId}", owner).param("userId", owner.toString()))
+    void myDecksListsTheTokenUsersDecks() throws Exception {
+        mvc.perform(as(owner, get("/api/decks/mine")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(deckId.toString()));
     }
 
     @Test
-    void listingDecksWithoutUserIdIs400() throws Exception {
-        mvc.perform(get("/api/decks/user/{userId}", owner))
-                .andExpect(status().isBadRequest());
+    void anotherUserSeesOnlyTheirOwnDecks() throws Exception {
+        mvc.perform(as(stranger, get("/api/decks/mine")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+        verify(deckRepository, never()).findSummariesByOwnerId(owner);
+    }
+
+    @Test
+    void myDecksWithoutATokenIs401() throws Exception {
+        mvc.perform(get("/api/decks/mine"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401));
         verify(deckRepository, never()).findSummariesByOwnerId(any());
     }
 
-    // ---- POST /api/decks/{deckId}/questions/bulk?userId=
+    @Test
+    void theOldUserPathIsGone() throws Exception {
+        mvc.perform(as(owner, get("/api/decks/user/{userId}", owner)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.startsWith("No endpoint found")));
+    }
+
+    // ---- POST /api/decks/{deckId}/questions/bulk
 
     @Test
     void nonOwnerGets403OnBulkAdd() throws Exception {
-        mvc.perform(post("/api/decks/{deckId}/questions/bulk", deckId).param("userId", stranger.toString())
+        mvc.perform(as(stranger, post("/api/decks/{deckId}/questions/bulk", deckId))
                         .contentType(MediaType.APPLICATION_JSON).content(BULK_BODY))
                 .andExpect(status().isForbidden());
         verify(questionRepository, never()).saveAll(anyList());
     }
 
     @Test
-    void bulkAddWithoutUserIdIs400() throws Exception {
+    void bulkAddWithoutATokenIs401() throws Exception {
         mvc.perform(post("/api/decks/{deckId}/questions/bulk", deckId)
                         .contentType(MediaType.APPLICATION_JSON).content(BULK_BODY))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isUnauthorized());
         verify(questionRepository, never()).saveAll(anyList());
     }
 
     @Test
     void ownerCanBulkAdd() throws Exception {
-        mvc.perform(post("/api/decks/{deckId}/questions/bulk", deckId).param("userId", owner.toString())
+        mvc.perform(as(owner, post("/api/decks/{deckId}/questions/bulk", deckId))
                         .contentType(MediaType.APPLICATION_JSON).content(BULK_BODY))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$[0].questionText").value("Which is preemptive?"));
     }
 
-    // ---- PUT /api/decks/{deckId}/questions?userId=
+    // ---- PUT /api/decks/{deckId}/questions
 
     @Test
     void nonOwnerGets403OnReplace() throws Exception {
-        mvc.perform(put("/api/decks/{deckId}/questions", deckId).param("userId", stranger.toString())
+        mvc.perform(as(stranger, put("/api/decks/{deckId}/questions", deckId))
                         .contentType(MediaType.APPLICATION_JSON).content(BULK_BODY))
                 .andExpect(status().isForbidden());
         verify(questionRepository, never()).deleteByDeckId(any());
@@ -158,26 +179,18 @@ class DeckOwnershipWebTest {
     }
 
     @Test
-    void replaceWithoutUserIdIs400() throws Exception {
-        mvc.perform(put("/api/decks/{deckId}/questions", deckId)
-                        .contentType(MediaType.APPLICATION_JSON).content(BULK_BODY))
-                .andExpect(status().isBadRequest());
-        verify(questionRepository, never()).deleteByDeckId(any());
-    }
-
-    @Test
     void ownerCanReplace() throws Exception {
-        mvc.perform(put("/api/decks/{deckId}/questions", deckId).param("userId", owner.toString())
+        mvc.perform(as(owner, put("/api/decks/{deckId}/questions", deckId))
                         .contentType(MediaType.APPLICATION_JSON).content(BULK_BODY))
                 .andExpect(status().isOk());
         verify(questionRepository).deleteByDeckId(deckId);
     }
 
-    // ---- GET questions / GET deck
+    // ---- GET /api/decks/{deckId}/questions
 
     @Test
     void nonOwnerGets403OnDeckQuestions() throws Exception {
-        mvc.perform(get("/api/decks/{deckId}/questions", deckId).param("userId", stranger.toString()))
+        mvc.perform(as(stranger, get("/api/decks/{deckId}/questions", deckId)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.status").value(403))
                 .andExpect(jsonPath("$.correctAnswer").doesNotExist());
@@ -186,15 +199,15 @@ class DeckOwnershipWebTest {
 
     @Test
     void ownerGetsDeckQuestions() throws Exception {
-        mvc.perform(get("/api/decks/{deckId}/questions", deckId).param("userId", owner.toString()))
+        mvc.perform(as(owner, get("/api/decks/{deckId}/questions", deckId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].correctAnswer").value("Round robin"));
     }
 
     @Test
-    void deckQuestionsWithoutUserIdIs400() throws Exception {
+    void deckQuestionsWithoutATokenIs401() throws Exception {
         mvc.perform(get("/api/decks/{deckId}/questions", deckId))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isUnauthorized());
         verify(questionRepository, never()).findByDeckId(any());
     }
 
@@ -202,27 +215,30 @@ class DeckOwnershipWebTest {
     void unknownDeckQuestionsIs404() throws Exception {
         UUID missing = UUID.randomUUID();
         when(deckRepository.findOwnerIdById(missing)).thenReturn(Optional.empty());
-        mvc.perform(get("/api/decks/{deckId}/questions", missing).param("userId", owner.toString()))
+        mvc.perform(as(owner, get("/api/decks/{deckId}/questions", missing)))
                 .andExpect(status().isNotFound());
     }
 
+    // ---- GET /api/decks/{id}
+
     @Test
     void nonOwnerGets403OnGetDeck() throws Exception {
-        mvc.perform(get("/api/decks/{id}", deckId).param("userId", stranger.toString()))
+        mvc.perform(as(stranger, get("/api/decks/{id}", deckId)))
                 .andExpect(status().isForbidden());
     }
 
     @Test
     void ownerGetsDeck() throws Exception {
-        mvc.perform(get("/api/decks/{id}", deckId).param("userId", owner.toString()))
+        mvc.perform(as(owner, get("/api/decks/{id}", deckId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(deckId.toString()))
                 .andExpect(jsonPath("$.questionCount").value(1));
     }
 
     @Test
-    void getDeckWithoutUserIdIs400() throws Exception {
-        mvc.perform(get("/api/decks/{id}", deckId))
-                .andExpect(status().isBadRequest());
+    void userIdQueryParamIsIgnored() throws Exception {
+        // Claiming to be the owner via the old query param does nothing: the token decides.
+        mvc.perform(as(stranger, get("/api/decks/{id}", deckId)).param("userId", owner.toString()))
+                .andExpect(status().isForbidden());
     }
 }

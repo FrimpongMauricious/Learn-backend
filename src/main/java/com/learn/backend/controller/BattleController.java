@@ -14,6 +14,8 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import com.learn.backend.security.AuthUser;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -31,9 +33,6 @@ import java.util.UUID;
 @Tag(name = "Battles", description = "Real-time multiplayer quiz battles. Returns 503 if Firebase isn't configured.")
 public class BattleController {
 
-    // TEMPORARY: userId query param stands in for real auth until JWT auth replaces it.
-    private static final String USER_ID_DOC = "Id of the acting user. Temporary until JWT auth replaces it.";
-
     private final BattleService battleService;
 
     @PostMapping
@@ -43,12 +42,12 @@ public class BattleController {
     @ApiResponse(responseCode = "201", description = "Battle created (WAITING)")
     @ApiResponse(responseCode = "400", description = "questionCount / secondsPerQuestion out of range")
     @ApiResponse(responseCode = "403", description = "User doesn't own the deck")
-    @ApiResponse(responseCode = "404", description = "User or deck not found")
+    @ApiResponse(responseCode = "404", description = "Deck not found")
     @ApiResponse(responseCode = "409", description = "Deck has fewer than 3 questions")
     public ResponseEntity<BattleInfoResponse> create(
-            @Parameter(description = USER_ID_DOC, required = true) @RequestParam UUID userId,
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthUser me,
             @Valid @RequestBody BattleCreateRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(battleService.create(userId, request));
+        return ResponseEntity.status(HttpStatus.CREATED).body(battleService.create(me.id(), request));
     }
 
     @PatchMapping("/{id}/settings")
@@ -61,9 +60,9 @@ public class BattleController {
     @ApiResponse(responseCode = "409", description = "Battle already started")
     public ResponseEntity<BattleInfoResponse> updateSettings(
             @PathVariable UUID id,
-            @Parameter(description = USER_ID_DOC, required = true) @RequestParam UUID userId,
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthUser me,
             @Valid @RequestBody BattleSettingsRequest request) {
-        return ResponseEntity.ok(battleService.updateSettings(id, userId, request));
+        return ResponseEntity.ok(battleService.updateSettings(id, me.id(), request));
     }
 
     @PostMapping("/join")
@@ -73,9 +72,9 @@ public class BattleController {
     @ApiResponse(responseCode = "404", description = "No battle with that code (or it's over)")
     @ApiResponse(responseCode = "409", description = "Already started, or full (6 players)")
     public ResponseEntity<BattleInfoResponse> join(
-            @Parameter(description = USER_ID_DOC, required = true) @RequestParam UUID userId,
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthUser me,
             @Valid @RequestBody BattleJoinRequest request) {
-        return ResponseEntity.ok(battleService.join(userId, request.getCode()));
+        return ResponseEntity.ok(battleService.join(me.id(), request.getCode()));
     }
 
     @PostMapping("/{id}/leave")
@@ -88,8 +87,8 @@ public class BattleController {
     @ApiResponse(responseCode = "409", description = "Battle already over")
     public ResponseEntity<Void> leave(
             @PathVariable UUID id,
-            @Parameter(description = USER_ID_DOC, required = true) @RequestParam UUID userId) {
-        battleService.leave(id, userId);
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthUser me) {
+        battleService.leave(id, me.id());
         return ResponseEntity.noContent().build();
     }
 
@@ -101,8 +100,8 @@ public class BattleController {
     @ApiResponse(responseCode = "409", description = "Fewer than 2 players, or not WAITING")
     public ResponseEntity<BattleInfoResponse> start(
             @PathVariable UUID id,
-            @Parameter(description = USER_ID_DOC, required = true) @RequestParam UUID userId) {
-        return ResponseEntity.ok(battleService.start(id, userId));
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthUser me) {
+        return ResponseEntity.ok(battleService.start(id, me.id()));
     }
 
     @PostMapping("/{id}/answer")
@@ -117,9 +116,9 @@ public class BattleController {
             + "time is up, or you left")
     public ResponseEntity<AnswerAcceptedResponse> answer(
             @PathVariable UUID id,
-            @Parameter(description = USER_ID_DOC, required = true) @RequestParam UUID userId,
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthUser me,
             @Valid @RequestBody BattleAnswerRequest request) {
-        return ResponseEntity.ok(battleService.answer(id, userId, request));
+        return ResponseEntity.ok(battleService.answer(id, me.id(), request));
     }
 
     @GetMapping("/{id}")
@@ -130,8 +129,8 @@ public class BattleController {
     @ApiResponse(responseCode = "404", description = "Battle not found")
     public ResponseEntity<Map<String, Object>> state(
             @PathVariable UUID id,
-            @Parameter(description = USER_ID_DOC, required = true) @RequestParam UUID userId) {
-        return ResponseEntity.ok(battleService.state(id, userId));
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthUser me) {
+        return ResponseEntity.ok(battleService.state(id, me.id()));
     }
 
     @GetMapping("/{id}/results")
@@ -142,7 +141,7 @@ public class BattleController {
     @ApiResponse(responseCode = "409", description = "Battle hasn't finished")
     public ResponseEntity<BattleResultsResponse> results(
             @PathVariable UUID id,
-            @Parameter(description = USER_ID_DOC, required = true) @RequestParam UUID userId) {
-        return ResponseEntity.ok(battleService.results(id, userId));
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthUser me) {
+        return ResponseEntity.ok(battleService.results(id, me.id()));
     }
 }

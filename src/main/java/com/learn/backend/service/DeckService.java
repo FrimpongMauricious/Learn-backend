@@ -38,8 +38,8 @@ public class DeckService {
     private final BattleParticipantRepository battleParticipantRepository;
 
     @Transactional
-    public DeckResponse create(DeckCreateRequest request) {
-        User owner = userService.getEntityById(request.getOwnerId());
+    public DeckResponse create(DeckCreateRequest request, UUID ownerId) {
+        User owner = userService.getEntityById(ownerId);
 
         Deck deck = Deck.builder()
                 .owner(owner)
@@ -67,11 +67,7 @@ public class DeckService {
      * parsedContent) and one grouped count of questions per deck.
      */
     @Transactional(readOnly = true)
-    public List<DeckResponse> getByOwner(UUID ownerId, UUID requesterId) {
-        // TEMPORARY: requesterId is a query param until JWT auth replaces it.
-        if (!ownerId.equals(requesterId)) {
-            throw new ForbiddenException("User " + requesterId + " cannot list decks of user " + ownerId);
-        }
+    public List<DeckResponse> getMine(UUID ownerId) {
         List<DeckSummary> summaries = deckRepository.findSummariesByOwnerId(ownerId);
         if (summaries.isEmpty()) {
             return List.of();
@@ -124,9 +120,8 @@ public class DeckService {
     }
 
     /**
-     * Loads the deck (404 if missing) and checks that {@code userId} owns it (403 otherwise).
-     * TEMPORARY: ownership comes from a userId query param until JWT auth replaces it, at which point
-     * the user id should come from the authenticated principal instead.
+     * Loads the deck (404 if missing) and checks that {@code userId} (the authenticated user) owns it
+     * (403 otherwise).
      */
     Deck getOwnedEntity(UUID deckId, UUID userId) {
         Deck deck = getEntityById(deckId);
@@ -136,7 +131,7 @@ public class DeckService {
 
     /**
      * Same check as {@link #getOwnedEntity} (404, then 403) without loading the deck row: one query for the
-     * owner id. TEMPORARY userId param until JWT auth, as above.
+     * owner id.
      */
     void checkOwner(UUID deckId, UUID userId) {
         UUID ownerId = deckRepository.findOwnerIdById(deckId)
