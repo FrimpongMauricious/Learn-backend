@@ -1,0 +1,19 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "battles": {
+      "$battleId": {
+        ".read": "auth != null && root.child('battles').child($battleId).child('players').child(auth.uid).exists()",
+        "players": {
+          "$uid": {
+            "connected": {
+              ".write": "auth != null && auth.uid === $uid && data.parent().exists() && newData.isBoolean()",
+              ".validate": "newData.isBoolean()"
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -12,7 +12,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Entity
-@Table(name = "battles")
+@Table(name = "battles", indexes = @Index(name = "idx_battles_join_code", columnList = "join_code"))
 @Getter
 @Setter
 @NoArgsConstructor
@@ -37,8 +37,30 @@ public class Battle {
     @Builder.Default
     private BattleStatus status = BattleStatus.WAITING;
 
+    /**
+     * 5-character code players type to join. Unique among non-finished (WAITING/ACTIVE) battles, enforced by the
+     * service when generating it; finished battles may reuse old codes.
+     */
+    @Column(name = "join_code", length = 5)
+    private String joinCode;
+
+    @Column(name = "question_count")
+    private Integer questionCount;
+
+    @Column(name = "seconds_per_question")
+    private Integer secondsPerQuestion;
+
+    /** JSON array of the chosen question ids, in play order. */
+    @Column(name = "question_ids_json", columnDefinition = "TEXT")
+    private String questionIdsJson;
+
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
+
+    private Instant startedAt;
+
+    /** When the battle finished or was cancelled. */
+    private Instant endedAt;
 
     @PrePersist
     protected void onCreate() {

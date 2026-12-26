@@ -23,6 +23,8 @@ out/
 !.env.example
 application-local.properties
 application-local.yml
+firebase-service-account.json
+*service-account*.json
 
 # OS
 .DS_Store

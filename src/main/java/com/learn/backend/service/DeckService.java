@@ -6,6 +6,7 @@ import com.learn.backend.dto.response.DeckResponse;
 import com.learn.backend.dto.response.ParsedContentResponse;
 import com.learn.backend.entity.Deck;
 import com.learn.backend.entity.User;
+import com.learn.backend.enums.BattleStatus;
 import com.learn.backend.exception.ConflictException;
 import com.learn.backend.exception.ForbiddenException;
 import com.learn.backend.exception.ResourceNotFoundException;
@@ -101,6 +102,10 @@ public class DeckService {
     @Transactional
     public void delete(UUID deckId, UUID userId) {
         Deck deck = getOwnedEntity(deckId, userId);
+        if (battleRepository.existsByDeckIdAndStatusIn(deckId, List.of(BattleStatus.WAITING, BattleStatus.ACTIVE))) {
+            throw new ConflictException("This deck is used by a battle that hasn't finished yet. "
+                    + "Finish or leave that battle first (unstarted lobbies are cancelled after 30 minutes).");
+        }
         battleParticipantRepository.deleteByBattleDeckId(deckId);
         battleRepository.deleteByDeckId(deckId);
         quizAttemptRepository.deleteByDeckId(deckId);

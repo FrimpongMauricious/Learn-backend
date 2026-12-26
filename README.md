@@ -7,7 +7,7 @@ Slide parsing and AI question generation are handled by a separate Python micros
 not reimplement that logic — it only exposes an endpoint (`POST /api/decks/{deckId}/questions/bulk`) to
 receive and persist the Python service's generated questions.
 
-> **Stage 1 scope:** core CRUD backbone only. Authentication/JWT, real-time battle logic, and analytics
+> **Scope:** core CRUD plus real-time Battle Mode (see [Battle Mode](#battle-mode)). Authentication/JWT and analytics
 > endpoints are not implemented yet.
 
 ## Tech stack
@@ -17,6 +17,7 @@ receive and persist the Python service's generated questions.
 - PostgreSQL
 - Maven
 - Lombok
+- Firebase Admin SDK (Battle Mode: Realtime Database broadcast + custom sign-in tokens)
 
 ## Environment variables
 
@@ -29,6 +30,12 @@ hardcoded anywhere in the repo.
 | `DB_USERNAME` | Database username                        | `learn_user`                                               |
 | `DB_PASSWORD` | Database password                        | `changeme`                                                 |
 | `PORT`        | (Optional) HTTP port, defaults to `8080` | `8080`                                                     |
+| `FIREBASE_CREDENTIALS_PATH` | Path to the Firebase service-account JSON (Battle Mode) | `./firebase-service-account.json` |
+| `FIREBASE_DATABASE_URL` | Realtime Database URL (Battle Mode) | `https://your-project-id-default-rtdb.firebaseio.com` |
+| `BATTLES_FAKE_RTDB` | (Optional, local testing only) `true` runs battles against an in-memory RTDB stand-in | `false` |
+
+The two `FIREBASE_*` variables are optional: without them the app starts normally, logs an error saying battles
+aren't configured, and every battle endpoint returns `503 Battles are not configured`.
 
 ### Option A: `.env` file (recommended)
 
@@ -106,6 +113,15 @@ OpenAPI spec at `/v3/api-docs`.
 | GET    | `/api/decks/{deckId}/questions`      | List all questions for a deck                    |
 | POST   | `/api/quiz-attempts`                 | Submit a completed solo quiz attempt             |
 | GET    | `/api/quiz-attempts/user/{userId}`   | List a user's quiz attempt history               |
+| GET    | `/api/firebase/token?userId=`        | Firebase custom token for reading battle state   |
+| POST   | `/api/battles?userId=`               | Create a battle (host)                           |
+| PATCH  | `/api/battles/{id}/settings?userId=` | Change question count / seconds (host, lobby)    |
+| POST   | `/api/battles/join?userId=`          | Join by code                                     |
+| POST   | `/api/battles/{id}/leave?userId=`    | Leave                                            |
+| POST   | `/api/battles/{id}/start?userId=`    | Start (host, 2+ players)                         |
+| POST   | `/api/battles/{id}/answer?userId=`   | Answer the current question                      |
+| GET    | `/api/battles/{id}?userId=`          | State snapshot for reconnecting (participants)   |
+| GET    | `/api/battles/{id}/results?userId=`  | Final ranking and answer review (participants)   |
 
 ## Example requests
 
@@ -239,11 +255,116 @@ curl -X POST http://localhost:8080/api/quiz-attempts \
   }'
 ```
 
+## Battle Mode
+
+Real-time multiplayer quizzes for 2–6 players. **Spring Boot is the authority for the whole game**: it picks the
+questions, runs the timers, checks answers and keeps score. The **Firebase Realtime Database (RTDB) is only a
+broadcast channel** to the phones. The server writes all of it through the Admin SDK; clients only read it, and
+write nothing except their own presence flag.
+
+### Firebase setup
+
+1. In the [Firebase console](https://console.firebase.google.com), open (or create) your project and add a
+   **Realtime Database** (Build → Realtime Database → Create database).
+2. Copy the database URL shown at the top of the Data tab (e.g.
+   `https://your-project-id-default-rtdb.firebaseio.com`, or `...firebasedatabase.app` for non-US regions).
+3. Project settings → Service accounts → **Generate new private key**. Save the JSON in the project root as
+   `firebase-service-account.json`. It is git-ignored (as is any `*service-account*.json`). **Never commit it.**
+4. Add to `.env`:
+
+   ```dotenv
+   FIREBASE_CREDENTIALS_PATH=./firebase-service-account.json
+   FIREBASE_DATABASE_URL=https://your-project-id-default-rtdb.firebaseio.com
+   ```
+
+5. Install the security rules (below), then restart the app. The log line
+   `Firebase initialised for Battle Mode` confirms it.
+
+The phone app signs in to Firebase with `GET /api/firebase/token?userId=...` →
+`{ "token": "...", "serverTime": <epoch ms> }` and `signInWithCustomToken(token)`. The Firebase `uid` is the backend
+user id. Use `serverTime` to work out the phone's clock offset, because every RTDB time is **server** epoch ms.
+
+> Local testing without Firebase: `BATTLES_FAKE_RTDB=true` runs battles against an in-memory stand-in, so the
+> REST endpoints can be exercised in Swagger. Phones get nothing and `/api/firebase/token` returns 503. Don't
+> use it in production.
+
+### Security rules
+
+The rules are in [`database.rules.json`](database.rules.json). To install them: Firebase console → **Realtime
+Database → Rules** tab → replace the editor's contents with the file's contents → **Publish**.
+
+What they enforce:
+
+- `/battles/{battleId}` can be read only by a signed-in user whose uid is one of that battle's players.
+- A client can write **only** `/battles/{battleId}/players/{uid}/connected`, only for its own uid, only a boolean,
+  and only once the server has created that player node. That last condition stops anyone from adding themselves
+  to a battle to gain read access. Use it for presence:
+  `connectedRef.set(true); connectedRef.onDisconnect().set(false)`.
+- Nothing else can be written by clients. The server's Admin SDK bypasses the rules.
+
+### Game flow
+
+| Step | Endpoint | Rules |
+|------|----------|-------|
+| Create | `POST /api/battles?userId=` `{ deckId, questionCount?, secondsPerQuestion? }` | Host owns the deck; deck has ≥ 3 questions. `questionCount` 3–20 (default 10; capped at the deck's size), `secondsPerQuestion` 10–30 (default 15). Questions are picked at random with a balanced mix of difficulties. Returns `{ battleId, joinCode, questionCount, secondsPerQuestion, deckTitle, ... }`. |
+| Settings | `PATCH /api/battles/{id}/settings?userId=` `{ questionCount, secondsPerQuestion }` | Host only, WAITING only, `questionCount` ≤ deck size. Re-picks the questions and updates RTDB meta. |
+| Join | `POST /api/battles/join?userId=` `{ code }` | Case-insensitive. 404 if the code is unknown or that battle is over; 409 if it has started or is full (6). Rejoining just returns the battle. |
+| Leave | `POST /api/battles/{id}/leave?userId=` | Lobby: removes you; if the host leaves, the battle is cancelled. In a game: you stay in the ranking and score 0 for the remaining questions. |
+| Start | `POST /api/battles/{id}/start?userId=` | Host only (403), ≥ 2 players (409), WAITING only. |
+| Answer | `POST /api/battles/{id}/answer?userId=` `{ questionIndex, option }` | `option` is the option's exact text. Accepted only for the current question, once, while `status` is `question`, up to 300 ms after `phaseEndsAt`. The response doesn't say whether you were right. |
+| Snapshot | `GET /api/battles/{id}?userId=` | Participants only. `{ battleId, serverTime, meta, players }`, the same shape as RTDB. |
+| Results | `GET /api/battles/{id}/results?userId=` | Participants only, after it finishes. Ranking with `correctCount`, `bestStreak`, `avgAnswerMs`, and every question with the correct answer and your answer. |
+
+`userId` query params are **temporary**, as on the deck endpoints, until JWT auth replaces them.
+
+**Phases** (server-timed): `countdown` 3 s → `question` *i* (`secondsPerQuestion`, or sooner once every connected
+player still in the game has answered) → `reveal` 4 s → next question … → `finished`.
+
+**Scoring:** correct = `500 + round(500 × (1 − elapsedMs / (secondsPerQuestion × 1000)))`, clamped to 500–1000;
+wrong or no answer = 0. `elapsedMs` is measured on the server from the question's `phaseStartedAt`. Rank: higher
+score first, then lower total answer time (a missed question counts as the full time). Players equal on both
+share a rank (1, 1, 3).
+
+When a battle finishes, each participant's `finalScore`, `rank`, `correctCount`, `bestStreak`, `avgAnswerMs` and
+answers are saved. A **quiz attempt** is also recorded for each participant (`score` = number correct,
+`answersJson` = `{"source":"battle","battleId":...,"answers":[...]}`), so battles count toward quiz history.
+
+### RTDB structure (written only by the server)
+
+```text
+/battles/{battleId}/meta
+    code, hostId, deckTitle, deckQuestionCount, questionCount, secondsPerQuestion,
+    status: "waiting" | "countdown" | "question" | "reveal" | "finished" | "cancelled",
+    currentIndex, phaseStartedAt, phaseEndsAt          (server epoch ms)
+/battles/{battleId}/players/{userId}
+    name, initials, seat, isHost, score, correctCount, streak, answeredCurrent,
+    lastCorrect, lastPoints, lastAnswerMs, fastestCorrect, rank, left,
+    connected                                          (the only field clients write)
+/battles/{battleId}/questions/{index}   { text, options, difficulty }   written when that question starts; never the answer
+/battles/{battleId}/reveal/{index}      { correctAnswer }               written when that question ends
+```
+
+During a question, players only see that others have answered (`answeredCurrent`). Correctness, points and the
+new scores and ranks are published together at `reveal`.
+
+### Operational notes
+
+- **One backend instance only.** Game timers run in memory (`ScheduledExecutorService`). A second instance
+  couldn't advance another instance's games, so scaling out would need a shared scheduler or sticky routing.
+- **Restarts end running games.** On startup, any `ACTIVE` battle is marked `CANCELLED` and its RTDB status
+  is set to `cancelled`.
+- **Cleanup:** lobbies not started within 30 minutes are cancelled. `/battles/{id}` is deleted from RTDB
+  10 minutes after a battle finishes or is cancelled.
+- A deck can't be deleted while one of its battles is waiting or running (409).
+- Schema: `ddl-auto=update` adds the new columns. It can't change the existing `battles.status` check constraint,
+  so on startup the app replaces that constraint with one that allows `CANCELLED`.
+
 ## Project structure
 
 ```text
 src/main/java/com/learn/backend
-├── config      # cross-cutting config (JPA converters, etc.)
+├── battle      # Battle Mode engine, rules, scoring, RTDB writer (+ rtdb/ implementations)
+├── config      # cross-cutting config (JPA converters, Firebase, schema fix-ups)
 ├── controller  # REST controllers
 ├── dto         # request/response DTOs
 ├── entity      # JPA entities
