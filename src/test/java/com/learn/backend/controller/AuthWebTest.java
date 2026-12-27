@@ -282,6 +282,16 @@ class AuthWebTest {
         mvc.perform(get("/api/health")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UP"));
     }
 
+    @Test
+    void malformedJsonIs400WithoutParserDetails() throws Exception {
+        String clientIp = ip;
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content("{bad")
+                        .with(r -> { r.setRemoteAddr(clientIp); return r; }))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Malformed or missing request body"))
+                .andExpect(jsonPath("$.trace").doesNotExist());
+    }
+
     // ---- rate limit
 
     @Test

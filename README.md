@@ -32,6 +32,7 @@ hardcoded anywhere in the repo.
 | `DB_PASSWORD` | Database password                        | `changeme`                                                 |
 | `PORT`        | (Optional) HTTP port, defaults to `8080` | `8080`                                                     |
 | `FIREBASE_CREDENTIALS_PATH` | Path to the Firebase service-account JSON (Battle Mode) | `./firebase-service-account.json` |
+| `FIREBASE_CREDENTIALS_JSON` | The whole service-account JSON, base64-encoded (Battle Mode; production). Wins over `FIREBASE_CREDENTIALS_PATH` if both are set | see [Deploying to Render](#deploying-to-render) |
 | `FIREBASE_DATABASE_URL` | Realtime Database URL (Battle Mode) | `https://your-project-id-default-rtdb.firebaseio.com` |
 | `BATTLES_FAKE_RTDB` | (Optional, local testing only) `true` runs battles against an in-memory RTDB stand-in | `false` |
 | `JWT_SECRET`  | **Required.** HS256 signing key for access tokens, at least 32 bytes | output of `openssl rand -base64 48` |
@@ -40,7 +41,8 @@ hardcoded anywhere in the repo.
 so. Generate one with `openssl rand -base64 48` (64 characters). Keep it secret, use a different one per
 environment, and note that changing it logs everyone out of their access tokens (refresh tokens keep working).
 
-The two `FIREBASE_*` variables are optional: without them the app starts normally, logs an error saying battles
+The `FIREBASE_*` variables are optional (the key via `FIREBASE_CREDENTIALS_JSON` or `FIREBASE_CREDENTIALS_PATH`,
+plus `FIREBASE_DATABASE_URL`): without them the app starts normally, logs an error saying battles
 aren't configured, and every battle endpoint returns `503 Battles are not configured`.
 
 ### Option A: `.env` file (recommended)
@@ -338,7 +340,8 @@ write nothing except their own presence flag.
    `https://your-project-id-default-rtdb.firebaseio.com`, or `...firebasedatabase.app` for non-US regions).
 3. Project settings → Service accounts → **Generate new private key**. Save the JSON in the project root as
    `firebase-service-account.json`. It is git-ignored (as is any `*service-account*.json`). **Never commit it.**
-4. Add to `.env`:
+4. Add to `.env` (in production, use `FIREBASE_CREDENTIALS_JSON` instead of a file; see
+   [Deploying to Render](#deploying-to-render)):
 
    ```dotenv
    FIREBASE_CREDENTIALS_PATH=./firebase-service-account.json
@@ -426,6 +429,65 @@ new scores and ranks are published together at `reveal`.
 - A deck can't be deleted while one of its battles is waiting or running (409).
 - Schema: `ddl-auto=update` adds the new columns. It can't change the existing `battles.status` check constraint,
   so on startup the app replaces that constraint with one that allows `CANCELLED`.
+
+## Deploying to Render
+
+The repo has a production `Dockerfile`. It builds with the Maven wrapper on JDK 21, then runs the jar on a JRE 21
+image as a non-root user. `.dockerignore` keeps `target/`, `.env`, `*service-account*.json` and `.git` out of
+the build context, so no secret can end up in the image.
+
+1. Push the repo to GitHub. On [Render](https://render.com): **New → Web Service**, pick the repo, and choose
+   **Language: Docker**. Render finds the `Dockerfile` in the root.
+2. Under **Environment**, add the variables below.
+3. Under **Advanced**, set **Health Check Path** to `/api/health`. That endpoint is public and doesn't touch the
+   database, so it's cheap enough for health checks and keep-alive pings.
+4. Deploy. Render sets `PORT` itself and the app listens on it (default `8080`). In the logs, look for
+   `Started BackendApplication` and `Firebase initialised for Battle Mode (credentials from FIREBASE_CREDENTIALS_JSON, ...)`.
+
+| Variable | Required | Value |
+|----------|----------|-------|
+| `DB_URL` | yes | Neon JDBC URL, e.g. `jdbc:postgresql://your-neon-host/your-db?sslmode=require` |
+| `DB_USERNAME` | yes | Database user |
+| `DB_PASSWORD` | yes | Database password |
+| `JWT_SECRET` | yes | At least 32 bytes; generate a **new** one for production (`openssl rand -base64 48`). The app won't start without it |
+| `FIREBASE_DATABASE_URL` | for battles | Realtime Database URL, e.g. `https://your-project-id-default-rtdb.europe-west1.firebasedatabase.app` |
+| `FIREBASE_CREDENTIALS_JSON` | for battles | The service-account JSON file, base64-encoded (below) |
+
+Don't set `PORT` (Render provides it), `FIREBASE_CREDENTIALS_PATH` (there's no key file in the image) or
+`BATTLES_FAKE_RTDB`.
+
+**Base64-encode the key file on Windows PowerShell** (run it in the folder that holds the key). This copies the
+encoded key to the clipboard, so it's never printed to the screen. Paste it as the value of
+`FIREBASE_CREDENTIALS_JSON`:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\firebase-service-account.json")) | Set-Clipboard
+```
+
+(macOS/Linux: `base64 -w0 firebase-service-account.json`; on macOS, `base64 -i firebase-service-account.json`.)
+The value is never logged. If it isn't valid base64 or isn't a service-account key, the app still starts: it logs
+which variable is wrong and battle endpoints return 503.
+
+Production behaviour that's built in:
+
+- `server.forward-headers-strategy=framework`: the app trusts Render's `X-Forwarded-For`, so the login/register
+  rate limit counts each real client IP instead of Render's proxy.
+- Error responses never include stack traces or exception messages. SQL logging is off.
+- The Hikari pool has at most 5 connections, which suits a small instance and Neon's connection limits.
+- The JVM sizes its heap to 75% of the container's memory and exits on `OutOfMemoryError`, so Render restarts it.
+- The image build skips tests (`-DskipTests`). Run `./mvnw test` before you push.
+- Run **one instance only** (see [Operational notes](#operational-notes)). On Render's free tier the service
+  sleeps when idle. A sleeping or restarting service ends any running battles, and the first request after it
+  wakes is slow. A keep-alive ping to `/api/health` avoids that.
+
+To build and run the image locally:
+
+```bash
+docker build -t learn-backend .
+docker run --rm -p 8080:8080 --env-file .env learn-backend
+```
+
+(With `--env-file`, use `FIREBASE_CREDENTIALS_JSON` rather than a path, because the key file isn't in the image.)
 
 ## Project structure
 
