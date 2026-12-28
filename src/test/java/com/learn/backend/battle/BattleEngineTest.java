@@ -239,6 +239,27 @@ class BattleEngineTest {
     }
 
     @Test
+    void publishedOptionsAreTheBattleOrderThatResultsAlsoUse() {
+        beginGame(5);
+        scheduler.advance(COUNTDOWN_MS);
+        for (int i = 0; i < 5; i++) {
+            List<String> expected = OptionOrder.forBattle(battleId, i, List.of("A", "B", "C", "D"));
+            assertThat(at("questions/" + i + "/options")).isEqualTo(expected);
+            answer(alice, i, "B"); // marked by text, wherever "B" now sits
+            answer(bob, i, "A");
+            assertThat(at("players/" + alice + "/lastCorrect")).isEqualTo(true);
+            scheduler.advance(REVEAL_MS);
+        }
+
+        assertThat(persisted).hasSize(1);
+        List<LiveQuestion> stored = persisted.get(0).getQuestions(); // what results and the review are built from
+        for (int i = 0; i < 5; i++) {
+            assertThat(stored.get(i).options()).isEqualTo(at("questions/" + i + "/options"));
+            assertThat(stored.get(i).correctAnswer()).isEqualTo("B");
+        }
+    }
+
+    @Test
     void finishesAfterTheLastRevealPersistsOnceAndCleansUpRtdbLater() {
         beginGame(3);
         scheduler.advance(COUNTDOWN_MS);

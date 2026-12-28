@@ -1,5 +1,6 @@
 package com.learn.backend.battle;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -51,7 +52,14 @@ public class LiveGame {
         this.deckTitle = deckTitle;
         this.deckQuestionCount = deckQuestionCount;
         this.secondsPerQuestion = secondsPerQuestion;
-        this.questions = List.copyOf(questions);
+        // Options in this battle's order (see OptionOrder). Everything downstream (RTDB questions, answer checks,
+        // snapshots, stored results and the quiz-attempt review) reads this list, so all see the same order.
+        List<LiveQuestion> ordered = new ArrayList<>(questions.size());
+        for (int i = 0; i < questions.size(); i++) {
+            LiveQuestion q = questions.get(i);
+            ordered.add(q.withOptions(OptionOrder.forBattle(battleId, i, q.options())));
+        }
+        this.questions = List.copyOf(ordered);
         for (LivePlayer p : players) {
             p.startGame(questions.size());
             this.players.put(p.userId, p);
