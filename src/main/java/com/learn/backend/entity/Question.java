@@ -32,7 +32,7 @@ public class Question {
     @Column(name = "question_text", nullable = false, columnDefinition = "TEXT")
     private String questionText;
 
-    /** Exactly 4 answer options, persisted as a JSON array in a text column. */
+    /** 2 to 6 distinct answer options (checked on save; see QuestionValidation), persisted as a JSON array in a text column. */
     @Convert(converter = StringListJsonConverter.class)
     @Column(nullable = false, columnDefinition = "TEXT")
     private List<String> options;

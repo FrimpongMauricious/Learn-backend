@@ -20,12 +20,13 @@ public class QuestionService {
     private final QuestionRepository questionRepository;
     private final DeckService deckService;
 
-    /** Owner only. */
+    /** Owner only. The whole batch is validated first (see {@link QuestionValidation}); nothing is saved if any fails. */
     @Transactional
     public List<QuestionResponse> saveBulk(UUID deckId, UUID userId, BulkQuestionRequest request) {
         Deck deck = deckService.getOwnedEntity(deckId, userId);
+        List<QuestionRequest> valid = QuestionValidation.normalizeAndValidate(request.getQuestions());
 
-        List<Question> questions = request.getQuestions().stream()
+        List<Question> questions = valid.stream()
                 .map(q -> toEntity(q, deck))
                 .toList();
 
@@ -36,14 +37,16 @@ public class QuestionService {
 
     /**
      * Replaces all of the deck's questions in one transaction: the old ones are deleted, the new ones
-     * inserted. Quiz attempts on the deck are kept; their answersJson is history only.
+     * inserted. Quiz attempts on the deck are kept; their answersJson is history only. The new questions are
+     * validated first, so an invalid batch leaves the old ones in place.
      */
     @Transactional
     public List<QuestionResponse> replaceAll(UUID deckId, UUID userId, BulkQuestionRequest request) {
         Deck deck = deckService.getOwnedEntity(deckId, userId);
+        List<QuestionRequest> valid = QuestionValidation.normalizeAndValidate(request.getQuestions());
         questionRepository.deleteByDeckId(deckId);
 
-        List<Question> questions = request.getQuestions().stream()
+        List<Question> questions = valid.stream()
                 .map(q -> toEntity(q, deck))
                 .toList();
 

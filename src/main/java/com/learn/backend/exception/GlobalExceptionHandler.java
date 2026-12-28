@@ -20,6 +20,8 @@ import java.util.List;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    static final String VALIDATION_FAILED = "VALIDATION_FAILED";
+
     private static final Logger logger = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     /** Same body for an unknown email and a wrong password. */
@@ -82,7 +84,12 @@ public class GlobalExceptionHandler {
         List<String> details = ex.getBindingResult().getFieldErrors().stream()
                 .map(fe -> fe.getField() + ": " + fe.getDefaultMessage())
                 .toList();
-        return build(HttpStatus.BAD_REQUEST, "Validation failed", details);
+        return build(HttpStatus.BAD_REQUEST, "Validation failed", details, VALIDATION_FAILED);
+    }
+
+    @ExceptionHandler(ValidationFailedException.class)
+    public ResponseEntity<ErrorResponse> handleValidationFailed(ValidationFailedException ex) {
+        return build(HttpStatus.BAD_REQUEST, ex.getMessage(), ex.getDetails(), VALIDATION_FAILED);
     }
 
     /** Malformed or unreadable JSON body: a client error, not a 500 (and the parser's message isn't echoed). */
@@ -103,12 +110,18 @@ public class GlobalExceptionHandler {
     }
 
     private ResponseEntity<ErrorResponse> build(HttpStatus status, String message, List<String> details) {
+        return build(status, message, details, null);
+    }
+
+    private ResponseEntity<ErrorResponse> build(HttpStatus status, String message, List<String> details,
+                                                String code) {
         ErrorResponse body = ErrorResponse.builder()
                 .timestamp(Instant.now())
                 .status(status.value())
                 .error(status.getReasonPhrase())
                 .message(message)
                 .details(details)
+                .code(code)
                 .build();
         return ResponseEntity.status(status).body(body);
     }

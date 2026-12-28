@@ -13,7 +13,8 @@ import java.util.List;
 
 /**
  * Shape of a single question as produced by the Python question-generation
- * microservice's /generate-questions endpoint.
+ * microservice's /generate-questions endpoint. Beyond these annotations, QuestionService trims options and
+ * correctAnswer and checks that the answer is exactly one of 2 to 6 distinct options (400 VALIDATION_FAILED).
  */
 @Getter
 @Setter
@@ -25,7 +26,7 @@ public class QuestionRequest {
     private String questionText;
 
     @NotNull
-    @Size(min = 4, max = 4, message = "options must contain exactly 4 choices")
+    @Size(min = 2, max = 6, message = "options must contain 2 to 6 choices")
     private List<@NotBlank String> options;
 
     @NotBlank

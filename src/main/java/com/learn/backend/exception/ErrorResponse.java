@@ -1,5 +1,6 @@
 package com.learn.backend.exception;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -17,4 +18,7 @@ public class ErrorResponse {
     private String error;
     private String message;
     private List<String> details;
+    /** Machine-readable error code, e.g. VALIDATION_FAILED. Omitted when there is none. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String code;
 }
