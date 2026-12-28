@@ -33,12 +33,16 @@ import com.learn.backend.repository.BattleParticipantRepository;
 import com.learn.backend.repository.BattleRepository;
 import com.learn.backend.repository.QuestionRepository;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -57,12 +61,20 @@ import java.util.stream.Collectors;
  *
  * RTDB writes for lobby changes are made after the transaction commits, so phones never see a change that was
  * rolled back.
+ *
+ * Membership writes (create, join, rejoin) are awaited before the response returns: the phone starts its RTDB
+ * listeners as soon as it gets the response, and database.rules.json only lets a user read a battle once
+ * /battles/{id}/players/{uid} exists. They run after the transaction has fully completed (via
+ * {@link TransactionTemplate}), so no pooled DB connection is held while waiting on Firebase.
  */
 @Service
 @RequiredArgsConstructor
 public class BattleService {
 
     static final List<BattleStatus> OPEN_STATUSES = List.of(BattleStatus.WAITING, BattleStatus.ACTIVE);
+    static final Duration MEMBERSHIP_WRITE_TIMEOUT = Duration.ofSeconds(5);
+
+    private static final Logger log = LoggerFactory.getLogger(BattleService.class);
 
     private final BattleRepository battleRepository;
     private final BattleParticipantRepository participantRepository;
@@ -77,10 +89,18 @@ public class BattleService {
     private final QuestionPicker questionPicker;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final TransactionTemplate tx;
 
-    @Transactional
+    /** A lobby response plus the RTDB membership write it depends on (null: nothing to write). */
+    private record LobbyChange(BattleInfoResponse info, Map<String, Object> membershipWrite) {
+    }
+
     public BattleInfoResponse create(UUID userId, BattleCreateRequest request) {
         feature.requireEnabled();
+        return publishMembership(tx.execute(status -> createInTx(userId, request)), userId);
+    }
+
+    private LobbyChange createInTx(UUID userId, BattleCreateRequest request) {
         User host = userService.getEntityById(userId);
         Deck deck = deckService.getOwnedEntity(request.getDeckId(), userId);
 
@@ -106,14 +126,11 @@ public class BattleService {
                 .build());
         BattleParticipant hostSeat = participantRepository.save(newParticipant(battle, host, 0));
 
-        Map<String, Object> players = new LinkedHashMap<>();
-        players.put(userId.toString(), lobbyPlayer(hostSeat));
-        Map<String, Object> root = new LinkedHashMap<>();
-        root.put("meta", waitingMeta(battle, pool.size()));
-        root.put("players", players);
-        afterCommit(() -> rtdb.set(BattlePayloads.battlePath(battle.getId()), root));
-
-        return info(battle, 1, userId);
+        // One multi-path update: a client can never see meta without its own player entry.
+        Map<String, Object> write = new LinkedHashMap<>();
+        write.put("players/" + userId, lobbyPlayer(hostSeat));
+        write.put("meta", waitingMeta(battle, pool.size()));
+        return new LobbyChange(info(battle, 1, userId), write);
     }
 
     @Transactional
@@ -141,9 +158,12 @@ public class BattleService {
         return info(battle, participantRepository.findByBattleId(battleId).size(), userId);
     }
 
-    @Transactional
     public BattleInfoResponse join(UUID userId, String rawCode) {
         feature.requireEnabled();
+        return publishMembership(tx.execute(status -> joinInTx(userId, rawCode)), userId);
+    }
+
+    private LobbyChange joinInTx(UUID userId, String rawCode) {
         User user = userService.getEntityById(userId);
         String code = JoinCodeGenerator.normalize(rawCode);
         UUID battleId = battleRepository.findFirstByJoinCodeAndStatusInOrderByCreatedAtDesc(code, OPEN_STATUSES)
@@ -157,7 +177,18 @@ public class BattleService {
         List<BattleParticipant> participants = participantRepository.findByBattleId(battleId);
         boolean alreadyIn = participants.stream().anyMatch(p -> p.getUser().getId().equals(userId));
         if (alreadyIn) {
-            return info(battle, participants.size(), userId); // rejoining, e.g. after an app restart
+            // Rejoining, e.g. after an app restart. In the lobby, rewrite our entry and meta (both derived from the
+            // database) so a membership write that was lost earlier heals. A running game owns the player nodes
+            // (scores), so leave them alone.
+            Map<String, Object> write = null;
+            if (battle.getStatus() == BattleStatus.WAITING) {
+                BattleParticipant me = participants.stream().filter(p -> p.getUser().getId().equals(userId))
+                        .findFirst().orElseThrow();
+                write = new LinkedHashMap<>();
+                write.put("players/" + userId, lobbyPlayer(me));
+                write.put("meta", waitingMeta(battle, questionRepository.countByDeckId(battle.getDeck().getId())));
+            }
+            return new LobbyChange(info(battle, participants.size(), userId), write);
         }
         if (battle.getStatus() == BattleStatus.ACTIVE) {
             throw new ConflictException("This battle has already started");
@@ -173,10 +204,26 @@ public class BattleService {
             seat++;
         }
         BattleParticipant participant = participantRepository.save(newParticipant(battle, user, seat));
-        Map<String, Object> node = lobbyPlayer(participant);
-        afterCommit(() -> rtdb.set(BattlePayloads.battlePath(battleId) + "/players/" + userId, node));
+        // meta already exists (written at create, before the join code was ever shown); only our entry is new.
+        Map<String, Object> write = Map.of("players/" + userId, lobbyPlayer(participant));
+        return new LobbyChange(info(battle, participants.size() + 1, userId), write);
+    }
 
-        return info(battle, participants.size() + 1, userId);
+    /**
+     * Runs after the transaction has committed and released its connection. Waits (at most
+     * {@link #MEMBERSHIP_WRITE_TIMEOUT}) for RTDB to confirm, so the phone's listeners aren't denied. On failure or
+     * timeout the request still succeeds: the battle exists in Postgres, and rejoining rewrites the entry.
+     */
+    private BattleInfoResponse publishMembership(LobbyChange change, UUID userId) {
+        if (change.membershipWrite() != null) {
+            UUID battleId = change.info().getBattleId();
+            if (!rtdb.updateAndWait(BattlePayloads.battlePath(battleId), change.membershipWrite(),
+                    MEMBERSHIP_WRITE_TIMEOUT)) {
+                log.warn("Battle {}: RTDB membership write for user {} was not confirmed; returning anyway. The "
+                        + "phone may get permission_denied until it lands (rejoining rewrites it).", battleId, userId);
+            }
+        }
+        return change.info();
     }
 
     @Transactional

@@ -21,6 +21,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -152,6 +153,7 @@ public class FirebaseConfig {
     static class DisabledRtdbWriter implements RtdbWriter {
         @Override public void set(String path, Object value) { }
         @Override public void update(String path, Map<String, Object> values) { }
+        @Override public boolean updateAndWait(String path, Map<String, Object> values, Duration timeout) { return true; }
         @Override public void delete(String path) { }
         @Override public AutoCloseable watchPresence(UUID battleId, PresenceListener listener) { return () -> { }; }
     }

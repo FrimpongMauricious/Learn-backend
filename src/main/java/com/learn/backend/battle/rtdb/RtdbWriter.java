@@ -1,5 +1,6 @@
 package com.learn.backend.battle.rtdb;
 
+import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
 
@@ -20,6 +21,14 @@ public interface RtdbWriter {
      * other children are left untouched. A null value deletes that key.
      */
     void update(String path, Map<String, Object> values);
+
+    /**
+     * Like {@link #update}, but blocks until the database has confirmed the write, for at most {@code timeout}.
+     * Returns true when confirmed; false when it failed or timed out (the writer logs a WARN with the path, which
+     * contains the battle id). Never throws. Only for writes a response depends on (lobby membership): game
+     * broadcasts use the asynchronous {@link #update}.
+     */
+    boolean updateAndWait(String path, Map<String, Object> values, Duration timeout);
 
     void delete(String path);
 

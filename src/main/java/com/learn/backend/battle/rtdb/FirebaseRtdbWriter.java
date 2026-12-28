@@ -12,12 +12,17 @@ import com.google.firebase.database.FirebaseDatabase;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Real RTDB writer using the Firebase Admin SDK (which bypasses security rules). Writes are asynchronous; the
  * SDK delivers them in order from this single client. Failures are logged, never thrown into the game loop.
+ * {@link #updateAndWait} is the one blocking write, for lobby membership that a response depends on.
  */
 public class FirebaseRtdbWriter implements RtdbWriter {
 
@@ -37,6 +42,28 @@ public class FirebaseRtdbWriter implements RtdbWriter {
     @Override
     public void update(String path, Map<String, Object> values) {
         logFailure("update " + path, database.getReference(path).updateChildrenAsync(values));
+    }
+
+    @Override
+    public boolean updateAndWait(String path, Map<String, Object> values, Duration timeout) {
+        return await("update " + path, database.getReference(path).updateChildrenAsync(values), timeout);
+    }
+
+    /** Waits for a write's confirmation. Package-private for tests. */
+    static boolean await(String what, ApiFuture<Void> future, Duration timeout) {
+        try {
+            future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            return true;
+        } catch (TimeoutException e) {
+            log.warn("RTDB {} not confirmed within {} ms; continuing without it", what, timeout.toMillis());
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            log.warn("RTDB {} failed: {}", what, cause.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("RTDB {} interrupted while waiting for confirmation", what);
+        }
+        return false;
     }
 
     @Override

@@ -20,6 +20,8 @@ import com.learn.backend.repository.QuestionRepository;
 import com.learn.backend.repository.QuizAttemptRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -73,7 +75,8 @@ class BattleDeckIdVisibilityTest {
                 mock(QuizAttemptRepository.class), json, clock);
         service = new BattleService(battleRepository, participantRepository, questionRepository,
                 mock(DeckService.class), userService, resultsService, engine, new InMemoryRtdbWriter(),
-                new BattleFeature(true, null), new JoinCodeGenerator(), new QuestionPicker(), json, clock);
+                new BattleFeature(true, null), new JoinCodeGenerator(), new QuestionPicker(), json, clock,
+                new TransactionTemplate(mock(PlatformTransactionManager.class)));
 
         participants.add(participant(host, 0));
         when(userService.getEntityById(guest.getId())).thenReturn(guest);

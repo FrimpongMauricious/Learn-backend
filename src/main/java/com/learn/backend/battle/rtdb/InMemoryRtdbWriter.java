@@ -3,6 +3,7 @@ package com.learn.backend.battle.rtdb;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,6 +22,7 @@ public class InMemoryRtdbWriter implements RtdbWriter {
     private final Map<String, Object> root = new LinkedHashMap<>();
     private final Map<UUID, PresenceListener> presenceListeners = new ConcurrentHashMap<>();
     private final List<String> writeLog = new ArrayList<>();
+    private boolean failAwaitedWrites;
 
     @Override
     public synchronized void set(String path, Object value) {
@@ -36,6 +38,27 @@ public class InMemoryRtdbWriter implements RtdbWriter {
         for (Map.Entry<String, Object> e : values.entrySet()) {
             put(segments(path + "/" + e.getKey()), copy(e.getValue()));
         }
+    }
+
+    /** Synchronous here, so confirmed at once; logged as "awaited update" so tests can tell it apart. */
+    @Override
+    public synchronized boolean updateAndWait(String path, Map<String, Object> values, Duration timeout) {
+        if (failAwaitedWrites) {
+            writeLog.add("awaited update FAILED " + path + " " + values.keySet());
+            log.warn("RTDB update {} failed (simulated)", path);
+            return false;
+        }
+        writeLog.add("awaited update " + path + " " + values.keySet());
+        log.debug("RTDB awaited update {} {}", path, values);
+        for (Map.Entry<String, Object> e : values.entrySet()) {
+            put(segments(path + "/" + e.getKey()), copy(e.getValue()));
+        }
+        return true;
+    }
+
+    /** Test helper: make awaited writes fail (nothing is written, updateAndWait returns false). */
+    public synchronized void failAwaitedWrites(boolean fail) {
+        this.failAwaitedWrites = fail;
     }
 
     @Override
