@@ -12,7 +12,8 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 /**
- * Stateless JWT security. Public: register, login, refresh, health, Swagger UI and the OpenAPI docs.
+ * Stateless JWT security. Public: register, login, refresh, health, the AdMob SSV callback (signed by Google),
+ * Swagger UI and the OpenAPI docs.
  * Everything else needs a valid access token. 401/403/429 are returned as ErrorResponse JSON.
  */
 @Configuration
@@ -34,6 +35,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login",
                                 "/api/auth/refresh").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/health").permitAll()
+                        // AdMob's server-side verification callback: authenticated by Google's signature instead.
+                        .requestMatchers(HttpMethod.GET, "/api/rewards/admob-ssv").permitAll()
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs/**")
                         .permitAll()
                         .requestMatchers("/error").permitAll()

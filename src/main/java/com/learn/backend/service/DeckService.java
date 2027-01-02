@@ -5,8 +5,10 @@ import com.learn.backend.dto.request.DeckRenameRequest;
 import com.learn.backend.dto.response.DeckResponse;
 import com.learn.backend.dto.response.ParsedContentResponse;
 import com.learn.backend.entity.Deck;
+import com.learn.backend.entity.GenerationTicket;
 import com.learn.backend.entity.User;
 import com.learn.backend.enums.BattleStatus;
+import com.learn.backend.enums.TicketKind;
 import com.learn.backend.exception.ConflictException;
 import com.learn.backend.exception.ForbiddenException;
 import com.learn.backend.exception.ResourceNotFoundException;
@@ -36,10 +38,14 @@ public class DeckService {
     private final QuizAttemptRepository quizAttemptRepository;
     private final BattleRepository battleRepository;
     private final BattleParticipantRepository battleParticipantRepository;
+    private final GenerationTicketService ticketService;
 
+    /** Consumes the request's UPLOAD ticket, if any, in the same transaction (see GenerationTicketService). */
     @Transactional
     public DeckResponse create(DeckCreateRequest request, UUID ownerId) {
         User owner = userService.getEntityById(ownerId);
+        GenerationTicket ticket = ticketService.consumeIfPresent(ownerId, request.getTicketId(), TicketKind.UPLOAD,
+                null, "POST /api/decks");
 
         Deck deck = Deck.builder()
                 .owner(owner)
@@ -50,7 +56,11 @@ public class DeckService {
                 .parsedContent(request.getParsedContent())
                 .build();
 
-        return toResponse(deckRepository.save(deck), 0);
+        Deck saved = deckRepository.save(deck);
+        if (ticket != null) {
+            ticket.setDeckId(saved.getId());
+        }
+        return toResponse(saved, 0);
     }
 
     /** Owner only. Two queries: the deck summary (without parsedContent) and its question count. */

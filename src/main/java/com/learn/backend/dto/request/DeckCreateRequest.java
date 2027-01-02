@@ -8,6 +8,8 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.util.UUID;
+
 
 @Getter
 @Setter
@@ -28,4 +30,10 @@ public class DeckCreateRequest {
 
     /** Optional: the parser's /parse JSON response, stored as a string. */
     private String parsedContent;
+
+    /**
+     * Optional for now: the generation ticket (kind UPLOAD) this deck was made with. It is marked CONSUMED.
+     * Old app versions send none; that is allowed and logged.
+     */
+    private UUID ticketId;
 }

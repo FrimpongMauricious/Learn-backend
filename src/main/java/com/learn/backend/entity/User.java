@@ -7,6 +7,7 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.ColumnDefault;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -46,8 +47,30 @@ public class User {
     @Builder.Default
     private boolean isPremium = false;
 
+    /**
+     * Premium given by hand (the owner, testers, partners), as opposed to {@link #isPremium}, which is for store
+     * purchases. The column default lets ddl-auto add it to a table that already has rows.
+     */
+    @Column(name = "premium_granted", nullable = false)
+    @ColumnDefault("false")
+    @Builder.Default
+    private boolean premiumGranted = false;
+
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
+
+    /** Premium from either source. Use this, not {@link #isPremium()}, for every premium check. */
+    public boolean hasEffectivePremium() {
+        return isPremium || premiumGranted;
+    }
+
+    /** "store" (a purchase, wins if both), "granted", or null for a free user. */
+    public String premiumSource() {
+        if (isPremium) {
+            return "store";
+        }
+        return premiumGranted ? "granted" : null;
+    }
 
     @PrePersist
     protected void onCreate() {

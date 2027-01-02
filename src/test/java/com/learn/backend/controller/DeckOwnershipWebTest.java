@@ -14,6 +14,7 @@ import com.learn.backend.security.JwtService;
 import com.learn.backend.security.TestTokens;
 import com.learn.backend.security.WebSecurityTestConfig;
 import com.learn.backend.service.DeckService;
+import com.learn.backend.service.GenerationTicketService;
 import com.learn.backend.service.QuestionService;
 import com.learn.backend.service.UserService;
 import org.junit.jupiter.api.BeforeEach;
@@ -80,6 +81,9 @@ class DeckOwnershipWebTest {
     private BattleParticipantRepository battleParticipantRepository;
     @MockBean
     private UserService userService;
+    /** Ticket consumption is covered by QuotaIntegrationTest; without a ticketId it returns null. */
+    @MockBean
+    private GenerationTicketService ticketService;
 
     @BeforeEach
     void setUp() {

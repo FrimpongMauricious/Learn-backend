@@ -72,7 +72,8 @@ public class UserService {
                 .id(user.getId())
                 .email(user.getEmail())
                 .username(user.getUsername())
-                .isPremium(user.isPremium())
+                .isPremium(user.hasEffectivePremium())
+                .premiumSource(user.premiumSource())
                 .createdAt(user.getCreatedAt())
                 .build();
     }

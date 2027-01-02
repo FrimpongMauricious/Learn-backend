@@ -25,6 +25,9 @@ public class JwtService {
     public static final Duration ACCESS_TOKEN_TTL = Duration.ofMinutes(15);
     static final int MIN_SECRET_BYTES = 32;
     private static final String USERNAME_CLAIM = "username";
+    /** Audience of generation tickets; the parser accepts only tokens with it. Access tokens have no audience. */
+    public static final String TICKET_AUDIENCE = "learn-parser";
+    public static final String TICKET_KIND_CLAIM = "kind";
 
     private final SecretKey key;
     private final Clock clock;
@@ -55,8 +58,27 @@ public class JwtService {
     }
 
     /**
+     * A generation ticket for the parser: sub = user id, aud = "learn-parser", jti = ticket id, kind, iat, exp.
+     * Same key as access tokens; the audience keeps the two apart (see {@link #parseAccessToken}).
+     */
+    public String createGenerationTicket(UUID ticketId, UUID userId, String kind, Instant issuedAt,
+                                         Instant expiresAt) {
+        return Jwts.builder()
+                .id(ticketId.toString())
+                .subject(userId.toString())
+                .audience().add(TICKET_AUDIENCE).and()
+                .claim(TICKET_KIND_CLAIM, kind)
+                .issuedAt(Date.from(issuedAt))
+                .expiration(Date.from(expiresAt))
+                .signWith(key, Jwts.SIG.HS256)
+                .compact();
+    }
+
+    /**
+     * Rejects any token with an audience: those are generation tickets (or something else), never access tokens.
+     *
      * @throws io.jsonwebtoken.ExpiredJwtException if expired
-     * @throws JwtException if the signature, format or subject is invalid
+     * @throws JwtException if the signature, format or subject is invalid, or the token has an audience
      */
     public AuthUser parseAccessToken(String token) {
         Claims claims = Jwts.parser()
@@ -65,6 +87,9 @@ public class JwtService {
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
+        if (claims.getAudience() != null && !claims.getAudience().isEmpty()) {
+            throw new JwtException("Not an access token");
+        }
         try {
             return new AuthUser(UUID.fromString(claims.getSubject()), claims.get(USERNAME_CLAIM, String.class));
         } catch (IllegalArgumentException | NullPointerException e) {

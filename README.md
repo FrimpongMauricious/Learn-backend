@@ -36,6 +36,12 @@ hardcoded anywhere in the repo.
 | `FIREBASE_DATABASE_URL` | Realtime Database URL (Battle Mode) | `https://your-project-id-default-rtdb.firebaseio.com` |
 | `BATTLES_FAKE_RTDB` | (Optional, local testing only) `true` runs battles against an in-memory RTDB stand-in | `false` |
 | `JWT_SECRET`  | **Required.** HS256 signing key for access tokens, at least 32 bytes | output of `openssl rand -base64 48` |
+| `FREE_DAILY_GENERATIONS` | (Optional) Free generations per day, see [Generation quota](#generation-quota) | `3` |
+| `MAX_REWARDED_PER_DAY` | (Optional) Extra generations a free user can earn from rewarded ads per day | `3` |
+| `TICKET_TTL_MINUTES` | (Optional) How long a generation ticket holds its slot | `30` |
+| `ALLOW_CLIENT_REWARD` | (Optional, **development only**) `true` enables `POST /api/rewards/claim` | `false` |
+| `ADMOB_REWARD_ITEM` | (Optional) If set, AdMob callbacks must carry this `reward_item` | `generation` |
+| `PREMIUM_GRANTED_EMAILS` | (Optional) Comma-separated emails given premium by hand at startup (the owner's is always included) | `tester@example.com` |
 
 `JWT_SECRET` is required: the app refuses to start if it is missing or shorter than 32 bytes, with an error saying
 so. Generate one with `openssl rand -base64 48` (64 characters). Keep it secret, use a different one per
@@ -112,7 +118,12 @@ OpenAPI spec at `/v3/api-docs`.
 | POST   | `/api/auth/login`                    | Log in → tokens + user (public, rate limited)    |
 | POST   | `/api/auth/refresh`                  | Rotate the refresh token → new token pair (public) |
 | POST   | `/api/auth/logout`                   | Revoke a refresh token                           |
-| GET    | `/api/users/me`                      | The current user                                 |
+| GET    | `/api/users/me`                      | The current user (`isPremium` is effective premium; `premiumSource`) |
+| GET    | `/api/quota`                         | Today's generation quota                         |
+| POST   | `/api/generations/tickets`           | Take a generation slot → signed ticket for the parser |
+| POST   | `/api/generations/tickets/{id}/release` | Give the slot back after a failed/cancelled job |
+| POST   | `/api/rewards/claim`                 | Claim a rewarded-ad generation (dev only, `ALLOW_CLIENT_REWARD`) |
+| GET    | `/api/rewards/admob-ssv`             | AdMob server-side verification callback (public, signed by Google) |
 | GET    | `/api/health`                        | Liveness check (public)                          |
 | POST   | `/api/decks`                         | Create a deck (owned by you)                     |
 | GET    | `/api/decks/mine`                    | List your decks, newest first                    |
@@ -324,6 +335,69 @@ curl -X POST http://localhost:8080/api/quiz-attempts \
     "answersJson": "{\"q1\":\"Mitochondria\"}"
   }'
 ```
+
+## Generation quota
+
+Generating a quiz (parse + generate, or Regenerate) costs real AI money, so it is metered on the server.
+
+- **Free users:** `FREE_DAILY_GENERATIONS` (3) per day, plus one per rewarded ad watched, up to
+  `MAX_REWARDED_PER_DAY` (3) ads a day. **Premium users:** unlimited.
+- **Premium** is `users.is_premium` (store purchases; RevenueCat later) **or** `users.premium_granted` (given by
+  hand). `GET /api/users/me` returns the effective `isPremium` plus `premiumSource`: `"store"`, `"granted"` or `null`.
+  At every startup `premium_granted` is set for the owner's account and any `PREMIUM_GRANTED_EMAILS`. This only
+  grants: to take premium away, set the column to `false` (and drop the email from the list).
+- **The day** runs 00:00 to 00:00 Africa/Accra (UTC+0). A ticket counts toward the day it was issued.
+
+`GET /api/quota`:
+
+```json
+{"premium":false,"dailyLimit":3,"used":1,"bonus":1,"remaining":3,"rewardedRemainingToday":2,"resetsAt":"2027-01-03T00:00:00Z"}
+```
+
+`used` = today's tickets that are CONSUMED, or ISSUED and not yet expired. `bonus` = today's reward grants.
+`remaining` = `max(0, dailyLimit + bonus − used)`, or `null` for premium. `rewardedRemainingToday` is 0 for premium.
+
+### Tickets: the app's flow
+
+1. Before calling the parser: `POST /api/generations/tickets` with `{"kind":"UPLOAD"}` or
+   `{"kind":"REGENERATE","deckId":"..."}` (you must own the deck). → `201 {ticket, ticketId, expiresAt, quota}`,
+   or `403 {"code":"QUOTA_EXCEEDED", "quota":{...}}`. The user's row is locked while counting, so two quick
+   requests can't both take the last slot.
+2. Send `ticket` to the parser. It is an HS256 JWT signed with the same `JWT_SECRET`: `sub` = user id,
+   `aud` = `"learn-parser"`, `jti` = ticket id, `kind`, `exp`. The parser should check the signature, `aud` and
+   `exp`. (The backend refuses any token with an audience as an access token, so a ticket can't be used to sign in.)
+3. On success, save with the ticket id: `POST /api/decks` `{..., "ticketId"}` (UPLOAD) or
+   `PUT /api/decks/{id}/questions` `{"questions": [...], "ticketId"}` (REGENERATE, same deck). The ticket is marked
+   CONSUMED in the same transaction. It must be yours (else `404 TICKET_NOT_FOUND`), and ISSUED, unexpired, of the
+   right kind and for the right deck (else `409 TICKET_NOT_USABLE`). Requests without `ticketId` are still accepted
+   for old app versions (logged as a WARN).
+4. On failure or cancel: `POST /api/generations/tickets/{id}/release` gives the slot back. It is idempotent; a
+   consumed ticket can't be released (409).
+
+Unused tickets expire after `TICKET_TTL_MINUTES` (30): they stop counting at once, and a job marks them EXPIRED
+every minute. Premium users get tickets too (never refused), so their usage is recorded.
+
+### Rewarded ads (AdMob server-side verification)
+
+In production a reward is granted only by AdMob's signed callback, never on the app's word.
+(`POST /api/rewards/claim` does that for development, with `ALLOW_CLIENT_REWARD=true`; it is off by default.)
+
+The backend checks Google's ECDSA signature against Google's published keys
+(`https://www.gstatic.com/admob/reward/verifier-keys.json`, cached for a day and refetched when an unknown `key_id`
+shows up). It then requires `user_id` to be an existing user id, a `transaction_id` (unique, so retries grant once)
+and, if `ADMOB_REWARD_ITEM` is set, that `reward_item`. It answers 200 to every validly signed callback, including
+ones that grant nothing (premium user, daily cap reached, duplicate), and 400 otherwise.
+
+To set it up later:
+
+1. In the AdMob console open **Apps → your app → Ad units → your rewarded ad unit → Advanced settings →
+   Server-side verification**, set the callback URL to `https://<your-backend-host>/api/rewards/admob-ssv` and
+   save. It must be publicly reachable over HTTPS. If you press *Verify URL*, Google's test callback has no real
+   user, so this backend answers 400 to it; that is expected.
+2. Name the ad unit's reward item (e.g. `generation`) and set `ADMOB_REWARD_ITEM` to the same value.
+3. In the app, before showing the ad, set the SSV user id to the signed-in user's `id` (from `/api/users/me`),
+   e.g. on Android `ServerSideVerificationOptions.Builder().setUserId(userId)`.
+4. After the ad, call `GET /api/quota` (the callback can take a few seconds to arrive).
 
 ## Battle Mode
 
